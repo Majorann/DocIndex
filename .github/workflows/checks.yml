@@ -1,0 +1,39 @@
+name: Check DocIndex
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install pinned readers and MCP SDK
+        run: python -m pip install openpyxl==3.1.5 pypdf==6.16.1 -r doc-index/requirements-mcp.txt
+      - name: Run unit tests
+        run: python -m unittest discover -s doc-index/tests -v
+      - name: Build and install the CLI from the checkout
+        run: python -m pip install --no-deps .
+      - name: Index and search the sample documents
+        run: |
+          doc-index --root examples/documents init --strict
+          doc-index --root examples/documents search "library" --json
+          doc-index --root examples/documents verify --strict

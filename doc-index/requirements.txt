@@ -1,0 +1,9 @@
+docling[rapidocr]==2.120.3
+openpyxl==3.1.5
+pypdf==6.16.1
+sentence-transformers==6.0.0
+xlrd==2.0.2
+pillow==12.3.0
+olefile==0.47
+python-oxmsg==0.0.2
+striprtf==0.0.35

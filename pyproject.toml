@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doc-index"
+version = "1.0.0"
+description = "Incremental local document indexing and search with SQLite FTS5, optional OCR and embeddings"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dynamic = ["optional-dependencies"]
+
+[project.scripts]
+doc-index = "doc_index.doc_index:main"
+doc-index-mcp = "doc_index.mcp_server:main"
+
+[tool.setuptools]
+packages = ["doc_index"]
+package-dir = {doc_index = "doc-index/scripts"}
+include-package-data = false
+
+[tool.setuptools.dynamic.optional-dependencies]
+mcp = {file = ["doc-index/requirements-mcp.txt"]}
+all = {file = ["doc-index/requirements.txt", "doc-index/requirements-mcp.txt"]}

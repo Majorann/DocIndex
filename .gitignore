@@ -1,0 +1,27 @@
+# Local archives, generated results and developer state
+/tmp/
+/Результат/
+/.codegraph/
+/doc-index/проверить!.txt
+.doc-index/
+.doc-index-runtime/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.env
+.env.*
+!.env.example
+
+# Local Python builds and virtual environments
+/build/
+/dist/
+*.egg-info/
+/venv/
+/.tox/
+/.coverage
+/htmlcov/
+.mypy_cache/
+.DS_Store
+Thumbs.db

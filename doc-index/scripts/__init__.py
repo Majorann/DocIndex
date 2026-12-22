@@ -1,0 +1,1 @@
+"""DocIndex command-line package."""

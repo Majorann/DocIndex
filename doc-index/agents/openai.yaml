@@ -1,0 +1,6 @@
+interface:
+  display_name: "DocIndex"
+  short_description: "Incremental local document indexing and search"
+  default_prompt: "Use $doc-index to index or search documents in this workspace."
+policy:
+  allow_implicit_invocation: true

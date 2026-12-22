@@ -1,0 +1,10 @@
+include README.ru.md CHANGELOG.md CONTRIBUTING.md BENCHMARKS.md
+include assets/icon.png assets/logo.png
+recursive-include doc-index/references *.md
+include doc-index/tests/test_mcp.py doc-index/requirements-mcp.txt
+include doc-index/SKILL.md doc-index/agents/openai.yaml
+include doc-index/scripts/doc-index.ps1 doc-index/scripts/setup-runtime.ps1
+include doc-index/tests/test_doc_index.py doc-index/tests/test_formats.py
+include doc-index/tests/ocr_smoke.py doc-index/tests/benchmark.py
+include examples/documents/delivery.md examples/documents/поставка.txt
+include .github/workflows/checks.yml
