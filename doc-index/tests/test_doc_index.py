@@ -60,7 +60,10 @@ class DocIndexTests(unittest.TestCase):
         self.assertTrue(alias.samefile(root))
         self.assertEqual(doc_index.init_index(alias)["status"], "success")
         self.assertEqual(doc_index.get_full_text(alias, 1)["text"], "alias")
+        (root / "note.txt").write_text("replacement")
         self.assertEqual(doc_index.update_index(alias, verify=True)["status"], "success")
+        self.assertEqual(doc_index.prune_cache(alias, apply=True)["deleted"], 1)
+        self.assertEqual(doc_index.get_full_text(alias, 1)["text"], "replacement")
 
     def test_redirected_state_refused_before_init(self):
         archive = self.root / "archive"

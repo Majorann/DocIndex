@@ -3665,7 +3665,7 @@ def prune_cache(root: Path, *, apply: bool = False) -> dict[str, Any]:
                 try:
                     size = entry.stat(follow_symlinks=False).st_size
                     candidate = safe_cached_path(state_dir, relative)
-                    if candidate.parent != parsed_dir.resolve():
+                    if candidate.parent.resolve() != parsed_dir.resolve():
                         raise DocIndexError("Cache artifact is outside the parsed directory", 3)
                     result["orphaned"] += 1
                     result["bytes"] += size
