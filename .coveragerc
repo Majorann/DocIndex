@@ -1,0 +1,8 @@
+[run]
+branch = True
+source = ${DOCINDEX_SOURCE-doc-index/scripts}
+patch = subprocess
+relative_files = False
+
+[report]
+show_missing = False

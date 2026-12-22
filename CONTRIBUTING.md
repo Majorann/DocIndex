@@ -17,7 +17,9 @@ Use a fresh virtual environment for package checks. The first command runs with 
 
 Install `python -m pip install -r doc-index/requirements-mcp.txt` before discovery to run the optional MCP integration tests. These launch subprocesses with temporary indexes and the official Python client.
 
-The [GitHub workflow](.github/workflows/checks.yml) runs unit tests and checks installation on Windows and Linux. It does not publish artifacts or download OCR and embedding models.
+The [GitHub workflow](.github/workflows/checks.yml) runs unit tests and checks installation on Windows and Linux. It builds the source archive, builds a wheel from that archive and checks installation in a clean environment. Download the resulting distributions and SHA256SUMS from the successful run for the release commit.
+
+For branch and statement coverage, install `coverage>=7.10,<8` and the `office,pdf,mcp` extras. Set `DOCINDEX_SOURCE` to the absolute scripts directory and `COVERAGE_RCFILE` to the absolute path of `.coveragerc`. Run `python -m coverage run -m unittest discover -s doc-index/tests`, then `python -m coverage combine` and `python -m coverage report`. Absolute paths keep worker processes in scope when they use other working directories.
 
 ## Full Windows runtime
 

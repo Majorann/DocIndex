@@ -1,6 +1,10 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0
+
+- Fixed index access and cache cleanup through Windows short directory names.
+- Split CLI dispatch, database access, readers, indexing, search, embeddings and maintenance into separate modules. Existing entry points are unchanged.
+- Added optional office, pdf, ocr and semantic installation groups and automated distribution builds.
 
 - Reject redirected index state paths before opening the database or taking a writer lock. Preserve distinct Windows filenames such as `straße.txt` and `strasse.txt`.
 - Run `update` to reprocess ZIP members with corrected line locations. Other parser fingerprints are unchanged.

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import contextlib
 import json
 import io
@@ -16,11 +15,8 @@ from unittest import mock
 
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "doc_index.py"
-SPEC = importlib.util.spec_from_file_location("doc_index", SCRIPT)
-assert SPEC and SPEC.loader
-doc_index = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = doc_index
-SPEC.loader.exec_module(doc_index)
+sys.path.insert(0, str(SCRIPT.parent))
+import doc_index
 
 
 class DocIndexTests(unittest.TestCase):
@@ -153,7 +149,7 @@ class DocIndexTests(unittest.TestCase):
     def test_doctor_reports_broken_config_and_optional_packages(self) -> None:
         doc_index.init_index(self.root)
         self.write(".doc-index/config.json", "{")
-        with mock.patch.object(doc_index, "package_version", return_value=None):
+        with mock.patch("index_status.package_version", return_value=None):
             data = doc_index.doctor(self.root)
         checks = {row["name"]: row["status"] for row in data["checks"]}
         self.assertEqual(checks["config"], "error")
@@ -168,7 +164,7 @@ class DocIndexTests(unittest.TestCase):
         self.assertEqual(error["errors"][0]["relative_path"], "broken.docx")
         self.assertTrue(error["errors"][0]["error_message"])
         self.assertEqual(doc_index.list_errors(self.root, ext="txt")["total"], 0)
-        with mock.patch.object(doc_index, "scan_tree", return_value=(["."], [], ["restricted: denied"])):
+        with mock.patch("index_writer.scan_tree", return_value=(["."], [], ["restricted: denied"])):
             doc_index.update_index(self.root)
         first = doc_index.list_errors(self.root, limit=1)
         self.assertEqual((first["total"], first["next_offset"]), (2, 1))
@@ -183,7 +179,7 @@ class DocIndexTests(unittest.TestCase):
     def test_cache_error_keeps_message_and_clears_after_recovery(self) -> None:
         doc_index.init_index(self.root)
         self.write("note.txt", "test")
-        with mock.patch.object(doc_index, "atomic_write_text", side_effect=OSError("disk full")):
+        with mock.patch("index_cache.atomic_write_text", side_effect=OSError("disk full")):
             result = doc_index.update_index(self.root)
         self.assertEqual(result["cache_failed"], 1)
         item = doc_index.list_errors(self.root, kind="cache")["errors"][0]
@@ -412,7 +408,7 @@ class DocIndexTests(unittest.TestCase):
     def test_scan_error_does_not_tombstone_unseen_files(self) -> None:
         self.write("restricted/keep.txt", "must remain searchable")
         doc_index.init_index(self.root)
-        with mock.patch.object(doc_index, "scan_tree", return_value=(["."], [], ["restricted: denied"])):
+        with mock.patch("index_writer.scan_tree", return_value=(["."], [], ["restricted: denied"])):
             result = doc_index.update_index(self.root)
         self.assertEqual(result["deleted"], 0)
         self.assertEqual(result["errors"], ["restricted: denied"])
@@ -431,7 +427,7 @@ class DocIndexTests(unittest.TestCase):
                     vectors.append([1.0, 0.0] if "procurement" in lowered or "vendor" in lowered else [0.0, 1.0])
                 return vectors
 
-        with mock.patch.object(doc_index, "load_embedding_model", return_value=FakeModel()):
+        with mock.patch("index_embeddings.load_embedding_model", return_value=FakeModel()):
             progress = io.StringIO()
             with contextlib.redirect_stderr(progress):
                 embedded = doc_index.embed_index(self.root, progress=True)
@@ -711,7 +707,7 @@ class DocIndexTests(unittest.TestCase):
         doc_index.init_index(self.root)
         with contextlib.closing(doc_index.connect_db(self.root)) as db:
             names = {row["id"]: row["relative_path"] for row in db.execute("SELECT id, relative_path FROM folders")}
-        with mock.patch.object(doc_index, "refresh_folder_record", wraps=doc_index.refresh_folder_record) as refresh:
+        with mock.patch("index_folders.refresh_folder_record", wraps=doc_index.refresh_folder_record) as refresh:
             doc_index.update_index(self.root)
             doc_index.update_index(self.root, verify=True)
             doc_index.folder_pending(self.root, 20)
@@ -760,7 +756,7 @@ class DocIndexTests(unittest.TestCase):
             return original(*args, **kwargs)
 
         with mock.patch.dict(doc_index.DEFAULT_CONFIG, {"update_batch_size": 1}), \
-                mock.patch.object(doc_index, "process_candidate", side_effect=process):
+                mock.patch("index_writer.process_candidate", side_effect=process):
             with self.assertRaises(KeyboardInterrupt):
                 doc_index.init_index(self.root)
         pending = {row["relative_path"]: row for row in doc_index.folder_pending(self.root, 10)["folders"]}
@@ -773,7 +769,7 @@ class DocIndexTests(unittest.TestCase):
     def test_duplicate_cache_keeps_paths_formats_and_fts_separate(self) -> None:
         for name in ("alpha.txt", "bravo.txt", "table.csv"):
             self.write(name, "column,amount\nitem,100")
-        with mock.patch.object(doc_index, "parse_document", wraps=doc_index.parse_document) as parse:
+        with mock.patch("index_parsing.parse_document", wraps=doc_index.parse_document) as parse:
             stats = doc_index.init_index(self.root)
             self.assertEqual((stats["parsed"], stats["reused"], parse.call_count), (3, 1, 2))
         matches = doc_index.search_index(self.root, "bravo", 5, mode="keyword")["results"]
@@ -824,7 +820,7 @@ class DocIndexTests(unittest.TestCase):
                 return [[0.6, 0.8] for _ in texts]
 
         model = FakeModel()
-        with mock.patch.object(doc_index, "load_embedding_model", return_value=model):
+        with mock.patch("index_embeddings.load_embedding_model", return_value=model):
             result = doc_index.embed_index(self.root, 3)
             self.assertEqual((result["embedded"], result["remaining"]), (3, 2))
             self.assertEqual(doc_index.embed_index(self.root)["embedded"], 2)

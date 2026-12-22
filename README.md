@@ -9,6 +9,8 @@ Search a folder of documents from the command line or Codex. DocIndex builds a l
 
 **Language support.** DocIndex is optimized for Russian and English documents. Keyword indexing accepts Unicode text, including other languages, but languages without word separators (such as Chinese and Japanese) have limited word-level search. Morphological expansion is designed for Russian and English; text-quality language labels distinguish scripts rather than specific languages. The default OCR setup uses Cyrillic models, while optional semantic search uses a multilingual E5 model.
 
+Download the wheel and SHA256SUMS from [GitHub Releases](https://github.com/Majorann/DocIndex/releases). Verify the checksum, then run `python -m pip install ./doc_index-1.0.0-py3-none-any.whl` in a virtual environment. The examples below use the repository checkout.
+
 ## Try it on two sample files
 
 Use Python 3.12 with SQLite FTS5. Run these commands from the repository root. The basic CLI works without installing third-party runtime packages or downloading models.
@@ -184,7 +186,7 @@ powershell -File doc-index/scripts/doc-index.ps1 --root ./documents search "invo
 
 Repeat `embed` until `remaining` is zero. Check for `semantic` in each result's `channels` to confirm semantic retrieval. Large indexes take longer because vector search scans all eligible vectors.
 
-On other systems, `python -m pip install ".[all]"` installs the pinned Python dependencies. Model files must be provisioned separately. See [runtime paths and setup](doc-index/references/runtime.md).
+Install only the features you need from the checkout. For example, `python -m pip install ".[office,pdf]"` adds Office readers and text PDF support. Use `.[ocr]` for OCR, `.[semantic]` for embeddings, `.[mcp]` for the server or `.[all]` for everything. The extras accept compatible patch releases. For the tested direct versions, install both [reader requirements](doc-index/requirements.txt) and [MCP requirements](doc-index/requirements-mcp.txt). Model files must be provisioned separately. See [runtime paths and setup](doc-index/references/runtime.md).
 
 ## Connect an AI client over MCP
 

@@ -1,6 +1,7 @@
 include README.ru.md CHANGELOG.md CONTRIBUTING.md BENCHMARKS.md
 include assets/icon.png assets/logo.png
 recursive-include doc-index/references *.md
+include .coveragerc doc-index/requirements.txt doc-index/tests/test_archives.py
 include doc-index/tests/test_mcp.py doc-index/requirements-mcp.txt
 include doc-index/SKILL.md doc-index/agents/openai.yaml
 include doc-index/scripts/doc-index.ps1 doc-index/scripts/setup-runtime.ps1

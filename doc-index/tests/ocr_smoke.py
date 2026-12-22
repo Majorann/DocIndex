@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import tempfile
@@ -12,11 +11,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "doc_index.py"
-SPEC = importlib.util.spec_from_file_location("doc_index_ocr_smoke", SCRIPT)
-assert SPEC and SPEC.loader
-doc_index = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = doc_index
-SPEC.loader.exec_module(doc_index)
+sys.path.insert(0, str(SCRIPT.parent))
+import doc_index
 
 
 def main() -> None:

@@ -10,7 +10,22 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
-dynamic = ["optional-dependencies"]
+
+[project.urls]
+Repository = "https://github.com/Majorann/DocIndex"
+Issues = "https://github.com/Majorann/DocIndex/issues"
+
+[project.optional-dependencies]
+office = ["openpyxl~=3.1.5", "xlrd~=2.0.2", "olefile~=0.47.0", "python-oxmsg~=0.0.2", "striprtf~=0.0.35"]
+pdf = ["pypdf~=6.16.1"]
+ocr = ["docling[rapidocr]~=2.120.3", "pillow~=12.3.0", "pypdf~=6.16.1"]
+semantic = ["sentence-transformers~=6.0.0"]
+mcp = ["mcp~=1.30.0"]
+all = [
+    "openpyxl~=3.1.5", "xlrd~=2.0.2", "olefile~=0.47.0", "python-oxmsg~=0.0.2", "striprtf~=0.0.35",
+    "pypdf~=6.16.1", "docling[rapidocr]~=2.120.3", "pillow~=12.3.0",
+    "sentence-transformers~=6.0.0", "mcp~=1.30.0",
+]
 
 [project.scripts]
 doc-index = "doc_index.doc_index:main"
@@ -20,7 +35,3 @@ doc-index-mcp = "doc_index.mcp_server:main"
 packages = ["doc_index"]
 package-dir = {doc_index = "doc-index/scripts"}
 include-package-data = false
-
-[tool.setuptools.dynamic.optional-dependencies]
-mcp = {file = ["doc-index/requirements-mcp.txt"]}
-all = {file = ["doc-index/requirements.txt", "doc-index/requirements-mcp.txt"]}
