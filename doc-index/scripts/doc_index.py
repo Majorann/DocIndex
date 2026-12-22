@@ -196,13 +196,34 @@ def relative_posix(path: Path, root: Path) -> str:
     return value or "."
 
 
+def redirected_path(path: Path) -> bool:
+    if path.is_symlink() or path.is_junction():
+        return True
+    if path.resolve() == path:
+        return False
+    if os.name != "nt":
+        return True
+    # Windows resolves 8.3 aliases in ordinary directories too. Inspect every
+    # existing component without following reparse points, even above the root.
+    if ".." in path.parts:
+        return True
+    for component in (*reversed(path.parents), path):
+        try:
+            attributes = component.lstat().st_file_attributes
+        except FileNotFoundError:
+            break
+        if attributes & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT
+            return True
+    return False
+
+
 def validate_state(state: Path) -> None:
     state = state.absolute()
     names = (CONFIG_NAME, DB_NAME, "writer.lock", "parsed", DB_NAME + "-wal",
              DB_NAME + "-shm", DB_NAME + "-journal")
     try:
         for path in (state, *(state / name for name in names)):
-            if path.is_symlink() or path.is_junction() or path.resolve() != path:
+            if redirected_path(path):
                 raise DocIndexError(f"Refusing redirected index path: {path}", 3)
             if path.is_file() and path.stat().st_nlink > 1:
                 raise DocIndexError(f"Refusing hard-linked index file: {path}", 3)
@@ -3512,7 +3533,7 @@ def safe_cached_path(state_dir: Path, relative: str) -> Path:
     if not re.fullmatch("parsed/" + CACHE_NAME, relative):
         raise DocIndexError("Invalid cached text path", 3)
     path = state_dir.absolute() / relative
-    if path.is_symlink() or path.is_junction() or path.resolve() != path:
+    if redirected_path(path):
         raise DocIndexError("Refusing redirected text cache", 3)
     if path.exists() and (not path.is_file() or path.stat().st_nlink > 1):
         raise DocIndexError("Expected a regular, unlinked text cache", 3)

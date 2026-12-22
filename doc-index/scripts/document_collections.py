@@ -27,7 +27,7 @@ def _within(path, root):
 
 
 def _redirected(path):
-    return path.resolve() != path or path.is_symlink() or path.is_junction()
+    return core.redirected_path(path)
 
 
 def _lock_dir(catalog):

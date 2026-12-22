@@ -45,6 +45,23 @@ class DocIndexTests(unittest.TestCase):
         self.assertEqual(run.returncode, expected, run.stderr)
         return run
 
+    @unittest.skipUnless(os.name == "nt", "Windows short paths")
+    def test_short_parent_alias_preserves_index_access(self):
+        import ctypes
+        root = self.root / "LongArchiveDirectory"
+        root.mkdir()
+        (root / "note.txt").write_text("alias")
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetShortPathNameW(str(root), buffer, len(buffer))
+        self.assertTrue(0 < size < len(buffer))
+        alias = Path(buffer.value)
+        if alias == root.resolve():
+            self.skipTest("8.3 aliases disabled on this volume")
+        self.assertTrue(alias.samefile(root))
+        self.assertEqual(doc_index.init_index(alias)["status"], "success")
+        self.assertEqual(doc_index.get_full_text(alias, 1)["text"], "alias")
+        self.assertEqual(doc_index.update_index(alias, verify=True)["status"], "success")
+
     def test_redirected_state_refused_before_init(self):
         archive = self.root / "archive"
         target = self.root / "outside"
