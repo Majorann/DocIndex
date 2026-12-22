@@ -1,5 +1,5 @@
 <h1>
-  <img src="./assets/logo.png" width="48" height="48" align="absmiddle" alt="">
+  <img src="./assets/logo.png" width="96" height="96" align="absmiddle" alt="">
   DocIndex
 </h1>
 

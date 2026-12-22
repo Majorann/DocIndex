@@ -1,9 +1,9 @@
 <h1>
-  <img src="./assets/logo.png" width="48" height="48" align="absmiddle" alt="">
+  <img src="./assets/logo.png" width="96" height="96" align="absmiddle" alt="">
   DocIndex
 </h1>
 
-[Русская версия](README.ru.md) · [CLI reference](doc-index/references/cli.md) · [Changes](CHANGELOG.md)
+[RU](README.ru.md) · [CLI reference](doc-index/references/cli.md) · [Changes](CHANGELOG.md)
 
 Search a folder of documents from the command line or Codex. DocIndex builds a local SQLite FTS5 index and returns matching excerpts with paths and source locations. You can add OCR for scanned PDFs and local embeddings for semantic search.
 
