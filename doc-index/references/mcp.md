@@ -77,6 +77,36 @@ The server reads the allowlist at startup. Restart it after editing the catalog 
 
 Application results include `contract_version` 1. Application errors set `isError` and return an `error` object with `code`, `exit_code` and `message`. Protocol and input validation errors may come directly from the MCP SDK.
 
+## Explore a linked set
+
+Call `document_explore` with search words, for example
+`{"query":"мебели","require":["specification","invoice","act"],"max_tokens":2000}`.
+In catalog mode also supply one allowed `collection`. The first readable text or semantic hit anchors
+the set, falling back to a readable metadata hit. Pass `file_id` to choose a specific document when numbers are ambiguous.
+The query ranks excerpt candidates from up to 20 distinct search hits. Other
+search hits outside the chosen set are excluded. Use `document_search` to compare anchors.
+
+Depth 1 follows direct confirmed or strongly suggested links. Depth 2 (default)
+adds one unambiguous reference hop. Confirmed links come first, then suggestions,
+each ordered by document date. The display limit includes the anchor (1–20,
+default 6). Counts and gaps use the whole scanned set at the requested depth,
+including suggestions. A shortfall applies only to this set.
+
+Only `quotes` are checked against source files. Exact copies retain separate paths.
+The `duplicate_of` field identifies the representative used for excerpts by indexed hash.
+A quote with empty `matched_fields`
+comes from a reference chunk. Inspect `document_relations` for full indexed evidence.
+The estimated budget (768–8000, default 2000) covers the overview and up to one
+excerpt per document, excluding transport and collection metadata.
+
+- `found` indicates a returned set. Check `gaps` even with this status.
+- `no_match` means the index search found no anchor.
+- `incomplete` flags limited coverage, missing or shortened quotes, warnings or
+  omitted results. Inspect `coverage`, `skipped`, `link_count` and `gap_count`.
+  Increase `max_tokens` for longer excerpts and `limit` for more links and gaps.
+  Use `document_missing` for all gaps at the default depth and `document_relations`
+  when the compact summary omits reasons.
+
 ## Tools
 
 After restarting the client, ask it to call `document_status`, search for a phrase and quote a matching passage with its file name and location.
@@ -92,6 +122,7 @@ After restarting the client, ask it to call `document_status`, search for a phra
 | `document_scans` | Read recent scan counters. Optional since is the first UTC day (YYYY-MM-DD). Pass next_before as before to page backwards. Limit defaults to 20, maximum 50. |
 | `document_stats` | Group by extension (default), folder, category, document_type, parse_status, embedding_status, enrichment_status or UTC modification year. Set `overview` for coverage, duplicates, storage and scan performance. |
 | `document_registry` | Select saved `fields`, filter with `missing` or `conflict` arrays, use `group_by` and `sum_field` for grouped totals or `totals_only` for global totals. [Registry semantics](registry.md). |
+| `document_explore` | [Explore one linked set](#explore-a-linked-set) with verified excerpts, link evidence, coverage and gaps. |
 | `document_collect` | [Collect verified quotes](collect.md) with a query and search filters. Candidate limit defaults to 10 (1–20), max_tokens to 2000 (256–8000), per_file to 2 (1–10). Check skipped counts and truncation. |
 | `document_outline` | Get a [section list](sections.md) by file_id, optionally pinned by source_hash. Limit counts sections, default 20, maximum 50. |
 | `document_section` | Pass file_id, chunk_id and optionally source_hash and chunk_revision to read the containing section. Limit counts characters, default 4000, maximum 16000. |
@@ -106,11 +137,13 @@ After restarting the client, ask it to call `document_status`, search for a phra
 | `document_errors` | Inspect failures by `kind` (parse, cache or scan). |
 | `document_duplicates` | List active files sharing an indexed SHA-256 hash and estimated redundant bytes. With `similar=true`, group by indexed text (default threshold 0.8). |
 | `document_related` | Rank indexed text matches for `file_id`, or supply `inn` and/or `organization` for counterparty lookup. Check `coverage`. |
+| `document_graph` | [Typed graph](relations.md#типизированный-граф) for one `file_id`. Depth 1 or 2 (default). Page through `edges` with `next_offset`. `status` applies to the file pair only. Check `basis.ambiguous` and verify indexed snippets with `document_evidence`. |
 | `document_relations` | Find links for `file_id` with evidence, review status and conflicts. Set `include_rejected` to inspect rejected pairs. |
 | `document_timeline` | Order the document and its linked set by recognized date, undated files last. |
 | `document_missing` | Find unresolved references and gaps for `file_id`. Optional `require` accepts entries such as `["specification:2","act"]`. Check [scope and limits](relations.md). |
 | `document_versions` | List possible revisions of `file_id` by modification time with reasons and conflicts. The threshold applies only to text similarity. |
 | `document_compare` | Compare `left_id` to `right_id` in `lines`, `sections` or `fields` mode. Pin both revisions with `left_hash` and `right_hash`. |
+| `document_impact` | [Review changed values](impact.md) in files linked to the earlier `left_id` compared with later `right_id`. Supply `before` and `after` for literal clauses. Inspect `revision_conflicts`, `coverage`, `next_offset` and `next_change_offset`. |
 
 Search and metadata describe the indexed snapshot. Pass the hit's `source_hash` to get, text and evidence calls to pin the revision. For evidence, context and section, also pass the hit's `chunk_revision` to detect reindexing even when file bytes are unchanged. Search always includes `matched_fields` and includes `chunk_revision` for chunk hits, including projected results. If the source changed, refresh the index and search again. For citations use the verified text, relative path and source locator. Follow `next_offset` as `offset` until null. Text pages count characters (default 4,000, maximum 16,000). Other pages count records (default 10, maximum 50).
 

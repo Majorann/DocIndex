@@ -147,6 +147,15 @@ READ_TOOLS = {
         "Verify a file and read the section containing chunk_id. Offset and limit count characters.",
         parameters({**FILE, **TEXT_PAGE, **CHUNK}, "file_id", "chunk_id"),
     ),
+    "document_explore": (
+        "Explore one linked set in this archive. Prefers readable text or semantic hits. "
+        "Pin file_id to choose another anchor. Only quotes are source-verified. Check status and coverage.",
+        parameters({"query": SEARCH["query"], "mode": SEARCH_OPTIONS["mode"], "file_id": ID,
+                    "limit": integer(1, 20, 6), "depth": integer(1, 2, 2),
+                    "max_tokens": integer(768, 8000, 2000),
+                    "require": {"type": "array", "maxItems": 8, "items": string("KIND or KIND:COUNT", 32)}},
+                   "query"),
+    ),
     "document_collect": (
         "Search and return verified excerpts under an estimated token budget. Check truncated, skipped and warnings.",
         parameters({**FILTERS, **{k: v for k, v in SEARCH_OPTIONS.items() if k != "explain"},
@@ -208,6 +217,12 @@ READ_TOOLS = {
         parameters({**PAGE, "file_id": ID, "threshold": THRESHOLD,
                     "inn": FILTERS["inn"], "organization": FILTERS["organization"]}),
     ),
+    "document_graph": (
+        "Show typed edges and indexed evidence for one file. Status reviews the pair only. "
+        "Types are suggestions. Verify evidence before citing. Follow next_offset for more edges.",
+        parameters({**PAGE, "file_id": ID, "include_rejected": {"type": "boolean"},
+                    "depth": integer(1, 2, 2)}, "file_id"),
+    ),
     "document_relations": (
         "List confirmed and suggested links with evidence and possible conflicts.",
         parameters({**PAGE, "file_id": ID, "include_rejected": {"type": "boolean"}}, "file_id"),
@@ -225,6 +240,15 @@ READ_TOOLS = {
     "document_versions": (
         "List possible revisions and exact copies by modification time. Inspect reasons and conflicts before drawing conclusions.",
         parameters({**PAGE, "file_id": ID, "threshold": THRESHOLD}, "file_id"),
+    ),
+    "document_impact": (
+        "Compare earlier left_id to later right_id. Find old and new values in files linked to the earlier "
+        "revision. Supply both before and after for literal clauses. Review suggestions only. Check coverage.",
+        parameters({**PAGE, "left_id": ID, "right_id": ID, "depth": integer(1, 2, 2),
+                    "left_hash": FILE["source_hash"], "right_hash": FILE["source_hash"],
+                    "before": string("Exact text in the earlier revision.", 400),
+                    "after": string("Exact replacement in the later revision.", 400),
+                    "change_offset": integer(0, 2**31 - 1, 0)}, "left_id", "right_id"),
     ),
     "document_compare": (
         "Verify both sources and compare from left to right. Field changes may reflect manual or agent metadata. "
@@ -445,6 +469,12 @@ def execute(root: Path, name: str, args: dict, allow_update: bool) -> dict:
             import document_sections
         reader = document_sections.outline if name == "document_outline" else document_sections.section
         return reader(root, **args)
+    if name == "document_explore":
+        if __package__:
+            from .document_explore import explore
+        else:
+            from document_explore import explore
+        return explore(root, **args)
     if name == "document_collect":
         if __package__:
             from .document_collect import collect
@@ -484,7 +514,7 @@ def execute(root: Path, name: str, args: dict, allow_update: bool) -> dict:
         return search(root, args)
     if name in {"document_get", "document_text", "document_evidence", "document_context"}:
         return read_document(root, name, args)
-    if name in {"document_relations", "document_timeline", "document_missing"} or (
+    if name in {"document_relations", "document_graph", "document_timeline", "document_missing"} or (
         name == "document_related" and ("file_id" not in args or "inn" in args or "organization" in args)
     ):
         if __package__:
@@ -494,6 +524,12 @@ def execute(root: Path, name: str, args: dict, allow_update: bool) -> dict:
         if name == "document_related":
             return document_relations.counterparty(root, **args)
         return document_relations.report(root, name.removeprefix("document_"), **args)
+    if name == "document_impact":
+        if __package__:
+            from .document_impact import impact
+        else:
+            from document_impact import impact
+        return impact(root, **args)
     if name in {"document_duplicates", "document_related", "document_versions", "document_compare"}:
         if __package__:
             from . import document_revisions as revisions

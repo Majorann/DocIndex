@@ -28,7 +28,7 @@ def main() -> None:
             fill="black",
             spacing=40,
         )
-        image.save(root / "scan.pdf", "PDF", resolution=200.0)
+        image.save(root / "скан.pdf", "PDF", resolution=200.0)
         image.save(root / "photo.jpg", quality=95)
         image.save(root / "image.png")
         second_page = Image.new("RGB", image.size, "white")
@@ -40,7 +40,7 @@ def main() -> None:
             raise AssertionError((initialized, doc_index.list_errors(root)))
         search = doc_index.search_index(root, "Абрис Торг", 5)
         hits = {hit["relative_path"]: hit for hit in search["results"]}
-        pdf = hits["scan.pdf"]
+        pdf = hits["скан.pdf"]
         assert pdf["source_locator"] == {"kind": "pdf_page", "page": 1, "method": "docling"}, pdf
         for name in ("photo.jpg", "image.png", "pages.tiff"):
             assert hits[name]["source_locator"] == {"kind": "image_frame", "frame": 1}, search

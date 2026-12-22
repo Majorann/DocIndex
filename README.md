@@ -81,6 +81,8 @@ Use `update --extract` to populate saved metadata and refresh amount labels. For
 
 ## Linked documents
 
+Use [`document_explore`](doc-index/references/mcp.md#explore-a-linked-set) over MCP for a linked set with verified excerpts and missing references. Run [`graph 12`](doc-index/references/relations.md#типизированный-граф) to inspect inferred edge types. With two indexed revisions, [`impact 12 19`](doc-index/references/impact.md) finds changed values in files linked to the earlier revision. Review the evidence before drawing conclusions.
+
 Use `relations 12` to review evidence and conflicts for file 12, `timeline 12` to order linked files by document date, and `missing 12 --require specification:2 --require act` to check for two specifications and an acceptance certificate. Search by counterparty with `related --inn 1234567890`. Check the [CLI reference](doc-index/references/cli.md#linked-documents) for coverage limits and review commands.
 
 ## Copies, revisions and comparison

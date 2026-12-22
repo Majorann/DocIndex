@@ -163,27 +163,37 @@ def build_parser() -> argparse.ArgumentParser:
 
     for action, description in (
         ("relations", "show document links and evidence"),
+        ("graph", "show typed document edges and indexed evidence"),
         ("timeline", "order linked documents by document date"),
         ("missing", "check references and required document counts"),
         ("duplicates", "list exact copies or similar text groups"),
         ("related", "find similar documents by indexed text"),
         ("versions", "list possible versions in modification order"),
         ("compare", "compare verified documents by lines, sections or fields"),
+        ("impact", "find changed values in documents linked to the earlier revision"),
     ):
         cmd = subparsers.add_parser(action, help=description)
         cmd.add_argument("--offset", type=int, default=0, help="number of records to skip")
         cmd.add_argument("--limit", type=int, default=10, help="page size (1..50)")
         add_json_flag(cmd)
-        if action in {"relations", "timeline", "missing"}:
+        if action in {"relations", "graph", "timeline", "missing"}:
             cmd.add_argument("file_id", type=int)
-            if action == "relations":
+            if action in {"relations", "graph"}:
                 cmd.add_argument("--include-rejected", action="store_true")
+            if action == "graph":
+                cmd.add_argument("--depth", type=int, choices=(1, 2), default=2)
             if action == "missing":
                 cmd.add_argument("--require", action="append", help="required KIND or KIND:COUNT (repeatable)")
-        elif action == "compare":
+        elif action in {"compare", "impact"}:
             cmd.add_argument("left_id", type=int)
             cmd.add_argument("right_id", type=int)
-            cmd.add_argument("--mode", choices=("lines", "sections", "fields"), default="lines")
+            if action == "compare":
+                cmd.add_argument("--mode", choices=("lines", "sections", "fields"), default="lines")
+            else:
+                cmd.add_argument("--depth", type=int, choices=(1, 2), default=2)
+                cmd.add_argument("--before", help="literal old clause, paired with --after")
+                cmd.add_argument("--after", help="literal replacement clause")
+                cmd.add_argument("--change-offset", type=int, default=0, help="skip changed values")
             cmd.add_argument("--left-hash", help="expected source_hash of the first file")
             cmd.add_argument("--right-hash", help="expected source_hash of the second file")
         elif action == "duplicates":

@@ -155,7 +155,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             from relation_decisions import decide
         return decide(root, args.left_id, args.right_id, args.status, left_hash=args.left_hash,
                       right_hash=args.right_hash, note=args.note)
-    if command in {"relations", "timeline", "missing"} or (
+    if command in {"relations", "graph", "timeline", "missing"} or (
         command == "related" and (args.file_id is None or args.inn is not None or args.organization is not None)
     ):
         if __package__:
@@ -166,7 +166,16 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             return document_relations.counterparty(root, file_id=args.file_id, inn=args.inn,
                 organization=args.organization, offset=args.offset, limit=args.limit, threshold=args.threshold)
         return document_relations.report(root, command, args.file_id, offset=args.offset, limit=args.limit,
-            include_rejected=getattr(args, "include_rejected", False), require=getattr(args, "require", None))
+            include_rejected=getattr(args, "include_rejected", False), require=getattr(args, "require", None),
+            depth=getattr(args, "depth", 2))
+    if command == "impact":
+        if __package__:
+            from .document_impact import impact
+        else:
+            from document_impact import impact
+        return impact(root, args.left_id, args.right_id, left_hash=args.left_hash, right_hash=args.right_hash,
+                      depth=args.depth, before=args.before, after=args.after, change_offset=args.change_offset,
+                      offset=args.offset, limit=args.limit)
     if command in {"duplicates", "related", "versions", "compare"}:
         if __package__:
             from . import document_revisions as revisions

@@ -14,7 +14,10 @@ else:
 
 
 _KINDS = {
-    "contract": r"(?:договор|контракт)(?:ами|ах|ов|ом|ам|а|у|е|ы)?|contracts?|agreements?",
+    # OCR may mix scripts in a numbered heading. Keep the original quote and
+    # identifier intact and require a number marker for the confusable form.
+    "contract": (r"(?:договор|контракт)(?:ами|ах|ов|ом|ам|а|у|е|ы)?|contracts?|agreements?|"
+                 r"[кk][оo][нh][тt][рp][аa][кk][тt](?=[ \t]*(?:№|#|No?\.?)[ \t]*[0-9])"),
     "addendum": r"(?:дополнительн(?:ое|ого|ому|ым|ом|ые|ых)|доп\.?)[ \t]*соглашени[еяюий]|допсоглашени[еяюий]|addend(?:um|a)",
     "specification": r"спецификаци(?:я|и|ю|ей|й|ями|ях)|specifications?",
     "appendix": r"приложени(?:е|я|ю|ем|и|й|ях|ями)|appendix|appendices|annex(?:es)?",
@@ -87,7 +90,7 @@ def _fields(row):
     }, view
 
 
-def inspect_document(db, row, *, max_chars=100_000):
+def inspect_document(db, row, *, max_chars=100_000, capture_mentions=False, pdf_pages=None):
     """Return bounded document identity, references and effective field values."""
     fields, view = _fields(row)
     filename = PurePath(row["filename"]).stem
@@ -96,18 +99,23 @@ def inspect_document(db, row, *, max_chars=100_000):
         filename_kind, filename_number, filename_date = _heading(filename.replace("_", " "))
     kind, number, date = "other", None, None
     references = {}
+    mentions, heading = {}, None
+    seen_pages = set()
     extracted = set()
     remaining = max_chars
     truncated = view["truncated"]
     for index, chunk in enumerate(db.execute(
-        """SELECT id, substr(text, 1, ?) AS text FROM chunks
+        """SELECT id, substr(text, 1, ?) AS text,
+                  CASE WHEN ? THEN json_extract(source_locator_json, '$.page') END AS pdf_page FROM chunks
            WHERE file_id=? ORDER BY chunk_index LIMIT ?""",
-        (max_chars + 1, row["id"], _MAX_CHUNKS + 1),
+        (max_chars + 1, bool(pdf_pages), row["id"], _MAX_CHUNKS + 1),
     )):
         if index == _MAX_CHUNKS or not remaining:
             truncated = True
             break
         text = chunk["text"]
+        if pdf_pages and chunk["pdf_page"] and text.strip():
+            seen_pages.add(chunk["pdf_page"])
         if len(text) > remaining:
             truncated = True
             # Avoid extracting a partial identifier at the end of the prefix.
@@ -122,6 +130,7 @@ def inspect_document(db, row, *, max_chars=100_000):
                 next_line = lines[position + 1] if position + 1 < len(lines) else ""
                 kind, number, date = _heading(line)
                 if kind != "other":
+                    heading = {"chunk_id": chunk["id"], "quote": line[:512]}
                     if not number and (line.rstrip().endswith("№") or next_line.lstrip().startswith("№")):
                         kind, number, date = _heading(line + " " + next_line.lstrip())
                     break
@@ -135,6 +144,8 @@ def inspect_document(db, row, *, max_chars=100_000):
         else:
             for item in entity_extraction.extract(text):
                 name, value = item["field"], item["value"]
+                if capture_mentions and name in {"organizations", "inn", "ogrn", "ogrnip", "parties", "persons"}:
+                    mentions.setdefault((name, value), {"chunk_id": chunk["id"], "quote": item["raw"]})
                 if name in view["fields"] or (name, value) in extracted:
                     continue
                 if len(extracted) == _MAX_FIELD_VALUES:
@@ -144,6 +155,9 @@ def inspect_document(db, row, *, max_chars=100_000):
                 fields.setdefault(name, []).append(value)
         for match in _TYPED.finditer(text):
             ref_kind, ref_number = _kind(match), _number(match["number"])
+            if capture_mentions and ref_kind == "contract":
+                mentions.setdefault(("contract_numbers", ref_number),
+                                    {"chunk_id": chunk["id"], "quote": match[0][:512]})
             key = (ref_kind, ref_number.casefold())
             if number and key == (kind, number.casefold()):
                 continue
@@ -163,6 +177,8 @@ def inspect_document(db, row, *, max_chars=100_000):
     if date is None and "dates" in view["manual_fields"] and len(fields.get("dates", [])) == 1:
         manual_date = core.entity_date(fields["dates"][0])
         date = manual_date.isoformat() if manual_date else None
-    return {"kind": kind, "numbers": [number] if number else [], "references": list(references.values()),
+    return {"heading": heading, "partial_pdf": bool(pdf_pages and len(seen_pages) < pdf_pages),
+            **({"mentions": mentions} if capture_mentions else {}),
+            "kind": kind, "numbers": [number] if number else [], "references": list(references.values()),
             "fields": fields, "date": date, "truncated": truncated,
             "scanned_chars": max_chars - remaining}

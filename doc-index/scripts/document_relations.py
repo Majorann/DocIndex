@@ -20,13 +20,16 @@ MAX_FILES = 2000
 MAX_CHARS = 8_000_000
 
 
-def _scan(root, offset, limit, anchor=None, priority=()):
+def _scan(root, offset, limit, anchor=None, priority=(), *, snapshot=None, capture_mentions=False):
     if not 0 <= offset < 2**31 or not 1 <= limit <= 50:
         raise core.DocIndexError("Expected offset 0..2147483647 and limit 1..50", 2)
     documents = {}
     remaining = MAX_CHARS
-    with contextlib.closing(core.connect_db(root, read_only=True)) as db:
-        db.execute("BEGIN")
+    connection = (contextlib.nullcontext(snapshot) if snapshot is not None
+                  else contextlib.closing(core.connect_db(root, read_only=True)))
+    with connection as db:
+        if snapshot is None:
+            db.execute("BEGIN")
         active = "FROM files WHERE lifecycle_status='active'"
         total = db.execute("SELECT COUNT(*) " + active).fetchone()[0]
         eligible = active + " AND parse_status IN ('success','empty')"
@@ -35,20 +38,23 @@ def _scan(root, offset, limit, anchor=None, priority=()):
         db.create_function("preferred", 1, lambda fid: int(fid in preferred))
         order = " ORDER BY id=? DESC, preferred(id) DESC, id" if anchor else " ORDER BY id"
         params = (anchor, MAX_FILES) if anchor else (MAX_FILES,)
-        rows = db.execute("SELECT id, filename, relative_path, source_hash, metadata_json " +
+        rows = db.execute("SELECT id, filename, relative_path, source_hash, metadata_json, extension, page_count " +
                           eligible + order + " LIMIT ?", params)
         for row in rows:
             if remaining <= 0:
                 break
-            doc = document_mentions.inspect_document(db, row, max_chars=min(100_000, remaining))
+            doc = document_mentions.inspect_document(db, row, max_chars=min(100_000, remaining),
+                                                     capture_mentions=capture_mentions,
+                                                     pdf_pages=row["page_count"] if row["extension"] == ".pdf" else None)
             remaining -= doc.pop("scanned_chars")
             documents[row["id"]] = dict(doc, file_id=row["id"], relative_path=row["relative_path"],
                                          source_hash=row["source_hash"])
     if anchor is not None and anchor not in documents:
         raise core.DocIndexError("Expected a readable active file", 4)
-    partial = sum(d["truncated"] for d in documents.values())
+    partial = sum(d["truncated"] or d["partial_pdf"] for d in documents.values())
+    partial_pdfs = sum(d["partial_pdf"] for d in documents.values())
     return documents, {"active": total, "scanned": len(documents), "unreadable": total - readable,
-                       "skipped": readable - len(documents), "partial_documents": partial,
+                       "skipped": readable - len(documents), "partial_documents": partial, "partial_pdfs": partial_pdfs,
                        "incomplete": bool(total != len(documents) or partial)}
 
 
@@ -184,12 +190,7 @@ def _gaps(members, decisions, rules):
     return gaps, {k: len(v) for k, v in inventory.items()}
 
 
-def report(root, mode, file_id, *, include_rejected=False, require=None, offset=0, limit=10):
-    if not 1 <= file_id < 2**63:
-        raise core.DocIndexError("Expected a positive file ID", 2)
-    rules = _rules(require)
-    decisions = reviews.load(root)
-    docs, coverage = _scan(root, offset, limit, file_id, reviews.peers(decisions, file_id))
+def _linked_set(docs, decisions, file_id, include_rejected, depth):
     anchor = docs[file_id]
     links = {}
     members = [anchor]
@@ -205,11 +206,46 @@ def report(root, mode, file_id, *, include_rejected=False, require=None, offset=
         links[fid] = link
         if link["status"] == "confirmed" or (link["status"] == "suggested" and link["strength"] == "strong"):
             members.append(doc)
-    _indirect(docs, members, decisions, links)
+    if depth == 2:
+        _indirect(docs, members, decisions, links)
+    return links, members
+
+
+def report(root, mode, file_id, *, include_rejected=False, require=None, offset=0, limit=10, depth=2):
+    if not 1 <= file_id < 2**63:
+        raise core.DocIndexError("Expected a positive file ID", 2)
+    rules = _rules(require)
+    decisions = reviews.load(root)
+    if mode == "graph":
+        if __package__:
+            from . import document_graph
+        else:
+            import document_graph
+        return document_graph.graph(root, file_id, decisions, include_rejected, depth, offset, limit)
+    docs, coverage = _scan(root, offset, limit, file_id, reviews.peers(decisions, file_id))
+    anchor = docs[file_id]
+    links, members = _linked_set(docs, decisions, file_id, include_rejected, depth)
     extra = {}
     if mode == "relations":
         items = sorted(links.values(), key=lambda x: (x["status"] != "confirmed", x["status"] == "rejected",
                                               x["strength"] != "strong", x["file_id"]))
+    elif mode == "explore":
+        if __package__:
+            from .document_graph import describe_reference, reference_targets
+        else:
+            from document_graph import describe_reference, reference_targets
+        gaps, counts = _gaps(members, decisions, rules)
+        items = sorted((links[d["file_id"]] for d in members[1:]),
+                       key=lambda x: (x["status"] != "confirmed", not x["date"], x["date"], x["file_id"]))
+        targets = reference_targets(docs)
+        for link in items[offset:offset + limit]:
+            for reason in link["reasons"][:3]:
+                if reason["kind"] in {"explicit_reference", "indirect_reference"}:
+                    reason.update(describe_reference(docs, targets, reason))
+        # Explore renders compact reasons, so large saved reviews must not
+        # consume the page budget before the compact projection is built.
+        return {"anchor": _identity(anchor), "counts": counts, "gaps": gaps, "coverage": coverage,
+                "results": items[offset:offset + limit], "total": len(items)}
     elif mode == "timeline":
         events = [dict(_identity(anchor), status="anchor")] + [links[d["file_id"]] for d in members[1:]]
         items = sorted(events, key=lambda x: (not x["date"], x["date"], x["file_id"]))

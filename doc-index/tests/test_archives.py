@@ -667,6 +667,10 @@ class ArchiveTests(unittest.TestCase):
         pages = self.cli("quality", "--file-id", 1, "--pages", root=root)["results"]
         self.assertEqual(pages[0]["method"], "text_layer")
         self.assertIn("missing_page_text", pages[1]["issues"])
+        for query in ("library", "absentword"):
+            packet = mcp_server.execute(root, "document_explore", {"query": query}, False)
+            self.assertEqual(packet["status"], "incomplete")
+            self.assertEqual(packet["coverage"]["partial_pdfs"], 1)
         review = mcp_server.execute(root, "document_pdf_review", {"file_id": 1, "page": 1}, False)
         self.assertIn("library", review["text_layer"]["text"])
         self.cli("quality", "--pages", root=root, code=2)

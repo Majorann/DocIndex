@@ -27,10 +27,10 @@ def _overlap(left: str, right: str) -> int:
     return 0
 
 
-def _fit(packet: dict, quote: dict, text: str, terms: list[str]) -> bool:
+def _fit(packet: dict, quote: dict, text: str, terms: list[str], budget: int) -> bool:
     packet["quotes"].append(quote)
     quote.update(text=text, truncated=False)
-    if _tokens(packet) <= packet["max_tokens"]:
+    if _tokens(packet) <= budget:
         return True
     # Keep a literal match in the window even when the hit is late in a chunk.
     focus = min((m.start() for word in terms if (m := re.search(re.escape(word), text, re.I))), default=0)
@@ -43,7 +43,7 @@ def _fit(packet: dict, quote: dict, text: str, terms: list[str]) -> bool:
     while high - low > 1:
         mid = (low + high) // 2
         window(mid)
-        if _tokens(packet) <= packet["max_tokens"]:
+        if _tokens(packet) <= budget:
             low = mid
         else:
             high = mid
@@ -54,7 +54,7 @@ def _fit(packet: dict, quote: dict, text: str, terms: list[str]) -> bool:
     return True
 
 
-def collect(root: Path, search_result: dict, *, max_tokens=2000, per_file=2) -> dict:
+def collect(root: Path, search_result: dict, *, max_tokens=2000, per_file=2, share_budget=False) -> dict:
     if type(max_tokens) is not int or not 256 <= max_tokens <= 8000:
         raise core.DocIndexError("max_tokens must be in 256..8000", 2)
     if type(per_file) is not int or not 1 <= per_file <= 10:
@@ -83,7 +83,7 @@ def collect(root: Path, search_result: dict, *, max_tokens=2000, per_file=2) -> 
     cap = 32000
     with closing(core.connect_db(root, read_only=True)) as db:
         db.execute("BEGIN")
-        for hit in hits:
+        for position, hit in enumerate(hits):
             fid, cid = hit["file_id"], hit["chunk_id"]
             if cid is None:
                 skipped["unavailable"] += 1
@@ -138,7 +138,11 @@ def collect(root: Path, search_result: dict, *, max_tokens=2000, per_file=2) -> 
             quote = dict(file_id=fid, chunk_id=cid, relative_path=row["relative_path"],
                          source_hash=row["source_hash"], source_locator=json.loads(row["locator"]),
                          offset=start, chunk_revision=revision, matched_fields=matches or [])
-            if not _fit(packet, quote, text, terms):
+            budget = max_tokens
+            if share_budget:
+                used = _tokens(packet)
+                budget = min(max_tokens, used + max(160, (max_tokens - used) // (len(hits) - position)))
+            if not _fit(packet, quote, text, terms, budget):
                 skipped["budget"] += 1
                 continue
             quote["truncated"] = len(quote["text"]) < row["body_size"]

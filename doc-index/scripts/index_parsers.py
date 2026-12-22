@@ -230,8 +230,17 @@ def parse_pdf_docling(path: Path, config: dict[str, Any]) -> ParsedDocument:
     check_source_size(path, config)
     converter = get_docling_converter(config)
     try:
+        source = path
+        if os.name == "nt" and not str(path).isascii():
+            # The native PDF backend can fail to open Unicode paths on Windows.
+            from docling.datamodel.base_models import DocumentStream
+            with path.open("rb") as handle:
+                data = handle.read(int(config["max_source_bytes"]) + 1)
+            if len(data) > int(config["max_source_bytes"]):
+                raise ParserError("PDF exceeds max_source_bytes")
+            source = DocumentStream(name="source.pdf", stream=io.BytesIO(data))
         result = converter.convert(
-            path,
+            source,
             raises_on_error=True,
             max_num_pages=int(config["max_pdf_pages"]),
             max_file_size=int(config["max_source_bytes"]),

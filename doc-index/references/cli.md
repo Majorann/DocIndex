@@ -31,6 +31,7 @@ doc_index.py --root <root> missing <file_id> [--require KIND[:COUNT]]... [--offs
 doc_index.py --root <root> relation LEFT_ID RIGHT_ID confirmed|rejected|reset --left-hash HASH --right-hash HASH [--note TEXT] [--json]
 doc_index.py --root <root> versions <file_id> [--threshold N] [--offset N] [--limit N] [--json]
 doc_index.py --root <root> compare <left_id> <right_id> [--mode lines|sections|fields] [--left-hash HASH] [--right-hash HASH] [--offset N] [--limit N] [--json]
+doc_index.py --root <root> impact <left_id> <right_id> [--before TEXT --after TEXT] [--depth 1|2] [--left-hash HASH] [--right-hash HASH] [--change-offset N] [--offset N] [--limit N] [--json]
 doc_index.py --root <root> errors [--kind parse|cache|scan] [--ext pdf] [--limit N] [--offset N] [--json]
 doc_index.py --root <root> quality [filters] [--file-id ID] [--pages] [--issues-only] [--offset N] [--limit N] [--json]
 doc_index.py --root <root> pdf-review <file_id> <page> [--ocr] [--source-hash HASH] [--json]
@@ -80,6 +81,8 @@ Add `--save-query NAME` to registry, search, list, quality or stats. Each new na
 Use `--export json|jsonl|csv|markdown|xlsx` and optionally `--output PATH` on those commands, query, extract, compare, relations, timeline, missing, related, duplicates and versions. Use a new destination outside the indexed folder to avoid indexing the report. Export applies to the returned page. Use JSON for the complete response, including overview, totals and pagination. See [format details](export.md).
 
 ## Linked documents
+
+Use [impact](impact.md) to review changed values in files linked to the earlier revision.
 
 Review `relations` evidence and conflicts before using `relation` to save a decision. Both current hashes are required. The CLI writes decisions under `.doc-index`. Use `related` with an INN or part of an organization name for counterparty lookup. File ID and threshold are exclusive to text similarity.
 
