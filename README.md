@@ -9,7 +9,9 @@ Search a folder of documents from the command line or Codex. DocIndex builds a l
 
 **Language support.** DocIndex is optimized for Russian and English documents. Keyword indexing accepts Unicode text, including other languages, but languages without word separators (such as Chinese and Japanese) have limited word-level search. Morphological expansion is designed for Russian and English; text-quality language labels distinguish scripts rather than specific languages. The default OCR setup uses Cyrillic models, while optional semantic search uses a multilingual E5 model.
 
-Download the wheel and SHA256SUMS from [GitHub Releases](https://github.com/Majorann/DocIndex/releases). Verify the checksum, then run `python -m pip install ./doc_index-1.0.0-py3-none-any.whl` in a virtual environment. The examples below use the repository checkout.
+Download the wheel and SHA256SUMS from [GitHub Releases](https://github.com/Majorann/DocIndex/releases). Verify the checksum, then run `python -m pip install ./doc_index-1.0.1-py3-none-any.whl` in a virtual environment. The examples below use the repository checkout.
+
+**Upgrading from 1.0.0.** Run `doc-index --root ./documents update` with the readers and OCR models used for that archive available. Schema 2 stays in place. The first update may repeat OCR and stage new cache files. Review `cache-prune` before using `--apply`. Repeat saved searches to obtain fresh citation IDs.
 
 ## Try it on two sample files
 
@@ -118,6 +120,8 @@ Follow `next_offset` even if an issues-only batch is empty. Quality scores estim
 ## Diagnostics, progress and filters
 
 Use [collect](doc-index/references/collect.md) for verified excerpts under an estimated token budget. Read [sections](doc-index/references/sections.md) with file and chunk IDs from search. Replace the sample IDs with your own.
+
+Check `matched_fields` in JSON results. A filename can help find a document, but `collect` requires a text or semantic match. When quoting, pass both `source_hash` and `chunk_revision` to MCP evidence reads. The CLI accepts `section FILE_ID CHUNK_ID --source-hash HASH --chunk-revision REVISION`. If verification fails, refresh the index and search again.
 
 ```sh
 doc-index --root ./documents collect "library" --max-tokens 1500 --per-file 2

@@ -84,6 +84,14 @@ class FolderUpdates:
 
 
 def delete_file_chunks(connection: sqlite3.Connection, file_id: int) -> None:
+    # Preserve the high-water mark before deleting the highest SQLite rowid.
+    # This covers schema-2 indexes created before explicit ID allocation.
+    connection.execute(
+        """INSERT INTO schema_meta(key, value)
+           VALUES('last_chunk_id', (SELECT COALESCE(MAX(id), 0) FROM chunks))
+           ON CONFLICT(key) DO UPDATE SET value=excluded.value
+           WHERE CAST(excluded.value AS INTEGER)>CAST(schema_meta.value AS INTEGER)"""
+    )
     connection.execute("DELETE FROM chunks_fts WHERE file_id = ?", (str(file_id),))
     connection.execute("DELETE FROM chunks WHERE file_id = ?", (file_id,))
 
@@ -92,13 +100,17 @@ def insert_file_chunks(
     connection: sqlite3.Connection, file_id: int, filename: str, chunks: Sequence[Chunk]
 ) -> None:
     # Existing rows were cleared before parsing. FTS file_id is unindexed.
-    for chunk in chunks:
-        cursor = connection.execute(
-            """INSERT INTO chunks(file_id, chunk_index, section_title, text, token_count, source_locator_json)
-               VALUES(?, ?, ?, ?, ?, ?)""",
-            (file_id, chunk.index, chunk.section_title, chunk.text, chunk.token_count, json_dump(chunk.locator)),
+    last_id = connection.execute(
+        """SELECT max(COALESCE((SELECT max(id) FROM chunks), 0),
+                      COALESCE((SELECT CAST(value AS INTEGER) FROM schema_meta
+                                WHERE key='last_chunk_id'), 0))"""
+    ).fetchone()[0]
+    for chunk_id, chunk in enumerate(chunks, last_id + 1):
+        connection.execute(
+            """INSERT INTO chunks(id, file_id, chunk_index, section_title, text, token_count, source_locator_json)
+               VALUES(?, ?, ?, ?, ?, ?, ?)""",
+            (chunk_id, file_id, chunk.index, chunk.section_title, chunk.text, chunk.token_count, json_dump(chunk.locator)),
         )
-        chunk_id = int(cursor.lastrowid)
         connection.execute(
             "INSERT INTO chunks_fts(text, filename, section_title, file_id, chunk_id) VALUES(?, ?, ?, ?, ?)",
             (chunk.text, filename, chunk.section_title, str(file_id), str(chunk_id)),

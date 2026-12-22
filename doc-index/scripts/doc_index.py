@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """CLI entry point and compatibility imports for the scripting API."""
 import sys
+from pathlib import Path
+
+# File-based integrations can load this entry point from outside the checkout.
+# Keep sibling imports local to the loaded module, without changing sys.path.
+if not __package__ and __name__ != "__main__" and str(Path(__file__).resolve().parent) not in sys.path:
+    __path__ = [str(Path(__file__).resolve().parent)]
+    __package__ = __name__
+    sys.modules[__name__ + ".doc_index"] = sys.modules[__name__]
 
 if __package__:
     from .index_arguments import (
@@ -140,7 +148,7 @@ if __package__:
         semantic_ranked_rows,
         snippet,
     )
-    from .index_sources import checked_source
+    from .index_sources import checked_source, chunk_revision
     from .index_status import doctor, list_errors, scan_history, status_index
     from .index_writer import (
         enable_formats,
@@ -281,7 +289,7 @@ else:
         semantic_ranked_rows,
         snippet,
     )
-    from index_sources import checked_source
+    from index_sources import checked_source, chunk_revision
     from index_status import doctor, list_errors, scan_history, status_index
     from index_writer import (
         enable_formats,

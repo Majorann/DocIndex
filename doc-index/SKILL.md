@@ -14,7 +14,7 @@ Use the local CLI for traversal, parsing, hashing, SQLite, chunking, caching, em
 3. Before ordinary retrieval in a single writable root, run `update --json`. For read-only sessions, collection searches and maintenance previews, use the existing snapshot. Do not recursively enumerate or read the document tree yourself.
 4. After `init`, enrich all pending documents and folders. After later updates, enrich only pending documents and the affected folder branch. Run `embed --limit 1000 --json` repeatedly while `remaining` is nonzero when semantic retrieval is enabled.
 5. Use `search --json` to retrieve a small candidate set. Read only returned chunks, or request `text` for a specific file when more context is required.
-6. Preserve `relative_path`, `chunk_id`, and `source_locator` in source-grounded answers. For ZIP results include `archive_member` and the inner location. Cite slide, sheet, row, image frame or email part when available. Never present a generated summary as if it were original source text.
+6. Pass the search hit's `source_hash` and `chunk_revision` to evidence, context and section reads. Check `matched_fields` before quoting. Preserve `relative_path`, `chunk_id`, and `source_locator` in source-grounded answers. For ZIP results include `archive_member` and the inner location. Cite slide, sheet, row, image frame or email part when available. Never present a generated summary as if it were original source text.
 
 Existing indexes retain their configured extension lists. If the user requests adding a format, use `update --add-format EXT` for that extension. Enabling all formats also enables mail, archives and OCR. Email attachments and nested ZIP files are outside the search coverage.
 

@@ -246,7 +246,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         page = dict(source_hash=args.source_hash, offset=args.offset, limit=args.limit)
         if command == "outline":
             return document_sections.outline(root, args.file_id, **page)
-        return document_sections.section(root, args.file_id, args.chunk_id, **page)
+        return document_sections.section(root, args.file_id, args.chunk_id, chunk_revision=args.chunk_revision, **page)
     if command in {"search", "list", "collect", "stats"}:
         filters = SearchFilters(**{field.name: getattr(args, field.name) for field in dataclasses.fields(SearchFilters)})
         if command in {"list", "stats"}:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1
+
+- Search and collect return `chunk_revision`. CLI section and MCP evidence, context and section reads can verify it alongside `source_hash`. Retired chunk IDs stay retired within an index.
+- Search reports `matched_fields`. Collect skips hits based solely on paths, filenames, headings or summaries.
+- Track parser settings and dependencies per format, including enabled ZIP member types. Run `update` with the archive's readers available. Compatible 1.0.0 caches transfer on first update. OCR may run again. Identical chunks keep their IDs, metadata and embeddings. Database schema 2 and JSON contract 1 are unchanged.
+- Restored file-based Python imports outside the checkout. Updated the GitHub Actions artifact upload step.
+
 ## 1.0.0
 
 - Fixed index access and cache cleanup through Windows short directory names.

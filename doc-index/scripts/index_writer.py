@@ -22,6 +22,7 @@ if __package__:
         Progress,
         UnsupportedParser,
         atomic_write_text,
+        compatible_legacy,
         json_dump,
         load_config,
         pipeline_fingerprint,
@@ -47,6 +48,7 @@ else:
         Progress,
         UnsupportedParser,
         atomic_write_text,
+        compatible_legacy,
         json_dump,
         load_config,
         pipeline_fingerprint,
@@ -59,6 +61,40 @@ else:
     from index_parsing import ParseCache, parse_stable_document
     from index_scanner import file_system_id, hash_stable_file, scan_tree
     from index_search import extension_key
+
+
+def _legacy_markdown(state, row):
+    try:
+        path = matching_cache_path(state, row)
+        if path is None:
+            return None
+        with verified_cache(path) as stream:
+            return stream.read().decode("utf-8")
+    except (OSError, UnicodeError, DocIndexError):
+        return None
+
+
+def _reuse_revision(connection, state, row, fingerprint, markdown):
+    """Keep the original chunk IDs, metadata and embeddings on a compatible refresh."""
+    relative = write_cache(state, row["id"], row["source_hash"], fingerprint, markdown)
+    connection.execute(
+        """UPDATE files SET pipeline_fingerprint=?, full_text_pipeline_fingerprint=?,
+           full_text_source_hash=source_hash, full_text_path=?,
+           error_message=NULL WHERE id=?""",
+        (fingerprint, fingerprint, relative, row["id"]),
+    )
+
+
+def _same_chunks(connection, file_id, chunks):
+    rows = connection.execute(
+        """SELECT chunk_index, section_title, text, source_locator_json
+           FROM chunks WHERE file_id=? ORDER BY chunk_index""", (file_id,)
+    )
+    for chunk in chunks:
+        row = rows.fetchone()
+        if row is None or tuple(row) != (chunk.index, chunk.section_title, chunk.text, json_dump(chunk.locator)):
+            return False
+    return rows.fetchone() is None
 
 
 def process_candidate(
@@ -74,6 +110,7 @@ def process_candidate(
     verify: bool,
     state_dir: Path | None = None,
     cache: ParseCache | None = None,
+    scan_errors: list[str] | None = None,
 ) -> int:
     now = utc_now()
     embedding_state = "pending" if config["embeddings"]["enabled"] else "disabled"
@@ -106,9 +143,44 @@ def process_candidate(
     else:
         parse_error = None
 
+    prepared = None
+    preparation_error = None
     if existing is not None and source_hash is not None:
         same_content = existing["source_hash"] == source_hash
         same_pipeline = existing["pipeline_fingerprint"] == fingerprint
+        if (same_content and not same_pipeline and state_dir is not None
+                and existing["relative_path"] == candidate.relative_path
+                and existing["lifecycle_status"] == "active"
+                and existing["parse_status"] in {"success", "empty"}
+                and existing["full_text_status"] != "failed"):
+            markdown = None
+            if compatible_legacy(config, candidate.extension, existing["pipeline_fingerprint"]):
+                markdown = _legacy_markdown(state_dir, existing)
+            if markdown is None:
+                try:
+                    parsed, digest, stat = parse_stable_document(
+                        candidate.path, candidate.extension, config, source_hash=source_hash,
+                        source_stat=stable_stat, cache=cache,
+                    )
+                    chunks = make_chunks(parsed, config, extension=candidate.extension)
+                except Exception as exc:
+                    preparation_error = exc
+                else:
+                    prepared = parsed, digest, stat, chunks
+                    if digest == source_hash and _same_chunks(connection, existing["id"], chunks):
+                        markdown = parsed.markdown
+                        stable_stat = stat
+            if markdown is not None:
+                try:
+                    _reuse_revision(connection, state_dir, existing, fingerprint, markdown)
+                except (OSError, DocIndexError) as exc:
+                    # Leave the old revision intact so the next update can retry.
+                    counters["cache_failed"] += 1
+                    if scan_errors is not None:
+                        scan_errors.append(f"{candidate.relative_path}: {exc}")
+                    connection.execute("UPDATE files SET last_seen_scan_id=? WHERE id=?", (scan_id, existing["id"]))
+                    return int(existing["id"])
+                same_pipeline = True
         if (
             same_content
             and same_pipeline
@@ -209,15 +281,16 @@ def process_candidate(
         return file_id
 
     try:
-        parsed, source_hash, stable_stat = parse_stable_document(
-            candidate.path,
-            candidate.extension,
-            config,
-            source_hash=source_hash,
-            source_stat=stable_stat,
-            cache=cache,
-        )
-        chunks = make_chunks(parsed, config, extension=candidate.extension)
+        if preparation_error is not None:
+            raise preparation_error
+        if prepared is None:
+            parsed, source_hash, stable_stat = parse_stable_document(
+                candidate.path, candidate.extension, config,
+                source_hash=source_hash, source_stat=stable_stat, cache=cache,
+            )
+            chunks = make_chunks(parsed, config, extension=candidate.extension)
+        else:
+            parsed, source_hash, stable_stat, chunks = prepared
         insert_file_chunks(connection, file_id, candidate.filename, chunks)
         full_text_status = "missing"
         cache_error = None
@@ -308,7 +381,8 @@ def stale_file_count(db: sqlite3.Connection, config: dict[str, Any]) -> int:
         """SELECT extension, pipeline_fingerprint, COUNT(*) FROM files
            WHERE lifecycle_status='active' GROUP BY extension, pipeline_fingerprint"""
     )
-    return sum(count for ext, digest, count in rows if digest != pipeline_fingerprint(config, ext))
+    return sum(count for ext, digest, count in rows if digest != pipeline_fingerprint(config, ext)
+               and not compatible_legacy(config, ext, digest))
 
 
 def structured_api():
@@ -447,11 +521,15 @@ def update_index(root: Path, *, verify: bool = False, progress: bool = False,
                         verify=verify,
                         state_dir=state_dir,
                         cache=cache,
+                        scan_errors=scan_errors,
                     )
                     if (verify and existing is not None and counters["changed"] == changed_before
                             and existing["full_text_path"]):
                         try:
-                            path = matching_cache_path(state_dir, existing)
+                            current = existing
+                            if existing["pipeline_fingerprint"] != fingerprints[candidate.extension]:
+                                current = connection.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
+                            path = matching_cache_path(state_dir, current)
                             if path is None:
                                 raise DocIndexError("Cache lacks a matching revision or checksum", 3)
                             with verified_cache(path):

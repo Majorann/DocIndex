@@ -87,7 +87,7 @@ jobs:
           doc-index --root examples/documents init --strict
           doc-index --root examples/documents search library --json | python -c "import json,sys; assert json.load(sys.stdin)['results'][0]['relative_path']=='delivery.md'"
           doc-index --root examples/documents check
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: doc-index-distributions
           path: dist/

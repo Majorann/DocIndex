@@ -97,9 +97,12 @@ def _boundary(db, file_id: int, anchor, *, before: bool):
 
 
 def section(root: Path, file_id: int, chunk_id: int, *, source_hash: str | None = None,
+            chunk_revision: str | None = None,
             offset: int = 0, limit: int = 4000) -> dict:
     _validate_page(offset, limit, SECTION_LIMIT)
     with _verified_file(root, file_id, source_hash) as (db, result):
+        result["anchor_chunk_id"] = chunk_id
+        result["chunk_revision"] = core.chunk_revision(db, file_id, chunk_id, chunk_revision)
         anchor = db.execute(
             "SELECT chunk_index, section_title FROM chunks WHERE id=? AND file_id=?", (chunk_id, file_id)
         ).fetchone()

@@ -18,10 +18,12 @@ if __package__:
     from . import index_embeddings
     from .index_config import ENTITY_FIELDS, DocIndexError, embedding_fingerprint, load_config
     from .index_database import connect_db
+    from .index_sources import chunk_revision
 else:
     import index_embeddings
     from index_config import ENTITY_FIELDS, DocIndexError, embedding_fingerprint, load_config
     from index_database import connect_db
+    from index_sources import chunk_revision
 
 
 def query_terms(query: str) -> list[str]:
@@ -71,6 +73,7 @@ def result_from_row(row: sqlite3.Row, query: str, score: float, channel: str) ->
         else {"kind": "file"},
         "score": score,
         "channels": [channel],
+        "matched_fields": ["semantic"] if channel == "semantic" else [],
     }
 
 
@@ -428,6 +431,9 @@ def search_index(
                 f"""
                 SELECT c.id AS chunk_id, c.file_id, c.section_title, c.text, c.source_locator_json,
                        f.relative_path, f.document_type, f.summary, f.parse_status, f.error_message, f.source_hash,
+                       highlight(chunks_fts, 0, '[', ']') != chunks_fts.text AS matched_text,
+                       highlight(chunks_fts, 1, '[', ']') != chunks_fts.filename AS matched_filename,
+                       highlight(chunks_fts, 2, '[', ']') != chunks_fts.section_title AS matched_section_title,
                        bm25(chunks_fts, 1.0, ?, ?) AS rank
                 FROM chunks_fts
                 JOIN chunks c ON c.id = CAST(chunks_fts.chunk_id AS INTEGER)
@@ -444,6 +450,9 @@ def search_index(
                 candidates[int(row["chunk_id"])] = result_from_row(
                     row, query, keyword_weight / (rrf_k + rank), "keyword"
                 )
+                candidates[int(row["chunk_id"])]["matched_fields"] = [
+                    name for name in ("text", "filename", "section_title") if row["matched_" + name]
+                ]
             if rows:
                 channels_used.add("keyword")
 
@@ -471,6 +480,9 @@ def search_index(
                     candidates[key]["channels"].append("metadata")
                 else:
                     candidates[key] = result_from_row(row, query, contribution, "metadata")
+                for name in ("relative_path", "summary"):
+                    if any(term.casefold() in (row[name] or "").casefold() for term in terms):
+                        candidates[key]["matched_fields"].append(name)
             if path_rows:
                 channels_used.add("metadata")
         semantic_rows = []
@@ -491,33 +503,37 @@ def search_index(
             if key in candidates:
                 candidates[key]["score"] += contribution
                 candidates[key]["channels"].append("semantic")
+                candidates[key]["matched_fields"].append("semantic")
             else:
                 candidates[key] = result_from_row(row, query, contribution, "semantic")
         if semantic_rows:
             channels_used.add("semantic")
-    ordered = sorted(candidates.values(), key=lambda item: (-item["score"], item["relative_path"]))
-    counts: dict[int, int] = {}
-    representatives: dict[str, int] = {}
-    cap = 1 if group_by_file else max_per_file
-    selected = []
-    for item in ordered:
-        file_id = item["file_id"]
-        digest = item["source_hash"]
-        if hide_duplicates and digest and representatives.setdefault(digest, file_id) != file_id:
-            continue
-        if cap and counts.get(file_id, 0) >= cap:
-            continue
-        counts[file_id] = counts.get(file_id, 0) + 1
-        if explain:
-            item["channel_ranks"] = ranks[item["chunk_id"] or -file_id]
-            item["channel_contributions"] = {
-                channel: channel_weights[channel] / (rrf_k + rank)
-                for channel, rank in item["channel_ranks"].items()
-            }
-        selected.append(item)
-    start = offset or 0
-    end = start + limit if offset is None else min(500, start + limit)
-    results = selected[start:end]
+        ordered = sorted(candidates.values(), key=lambda item: (-item["score"], item["relative_path"]))
+        counts: dict[int, int] = {}
+        representatives: dict[str, int] = {}
+        cap = 1 if group_by_file else max_per_file
+        selected = []
+        for item in ordered:
+            file_id = item["file_id"]
+            digest = item["source_hash"]
+            if hide_duplicates and digest and representatives.setdefault(digest, file_id) != file_id:
+                continue
+            if cap and counts.get(file_id, 0) >= cap:
+                continue
+            counts[file_id] = counts.get(file_id, 0) + 1
+            if explain:
+                item["channel_ranks"] = ranks[item["chunk_id"] or -file_id]
+                item["channel_contributions"] = {
+                    channel: channel_weights[channel] / (rrf_k + rank)
+                    for channel, rank in item["channel_ranks"].items()
+                }
+            selected.append(item)
+        start = offset or 0
+        end = start + limit if offset is None else min(500, start + limit)
+        results = selected[start:end]
+        for item in results:
+            if item["chunk_id"] is not None:
+                item["chunk_revision"] = chunk_revision(connection, item["file_id"], item["chunk_id"])
     for item in results:
         item["score"] = round(item["score"], 8)
     for item in results:

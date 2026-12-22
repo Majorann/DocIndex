@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 CONTRACT_VERSION = 1
 SCHEMA_VERSION = 2
 PARSER_VERSION = "doc-index-parser-v5"
@@ -326,6 +326,68 @@ def resolve_root(root_arg: str | None, *, initializing: bool = False) -> Path:
 
 
 def pipeline_fingerprint(config: dict[str, Any], extension: str = "") -> str:
+    """Track only inputs used by the selected format and enabled ZIP members."""
+    extension = extension.casefold()
+    extensions = {s.casefold() for s in config["supported_extensions"]}
+    formats = extensions if extension in ("", ".zip") else {extension}
+    relevant = {key: config[key] for key in (
+        "pipeline_version", "chunk_tokens", "chunk_overlap_tokens", "max_text_bytes",
+        "max_source_bytes", "parser_timeout_seconds", "parser_memory_bytes",
+    )}
+    relevant.update(parser=PARSER_VERSION, format=extension, strategy=config["chunk_strategy"])
+    if formats & {".txt", ".md", ".csv", ".html", ".htm", ".doc"}:
+        relevant["encoding"] = config["text_encoding"]
+    if formats & {".csv", ".xlsx", ".xls", ".ods"}:
+        relevant["cells"] = config["max_workbook_cells"]
+    readers = set()
+    for ext, packages in {
+        ".xlsx": ("openpyxl",), ".xls": ("xlrd",), ".rtf": ("striprtf",),
+        ".doc": ("olefile", "striprtf"), ".msg": ("python-oxmsg", "olefile"),
+    }.items():
+        if ext in formats:
+            readers.update(packages)
+    images = any(EXTRA_TYPES.get(ext) == "image" for ext in formats)
+    pdf = config["pdf"]
+    if ".pdf" in formats or images:
+        relevant["max_pages"] = config["max_pdf_pages"]
+        relevant["document_timeout"] = pdf["document_timeout_seconds"]
+    parser = pdf["parser"].casefold()
+    if ".pdf" in formats:
+        relevant["pdf_parser"] = parser
+        readers.add(parser)
+        if parser == "pypdf" and pdf.get("selective_ocr"):
+            relevant["selective_ocr"] = True
+            readers.add("pypdfium2")
+    if images:
+        readers.add("pillow")
+    if images or (".pdf" in formats and (parser == "docling" or pdf.get("selective_ocr"))):
+        readers.add("docling")
+        relevant["ocr_enabled"] = pdf["ocr_enabled"]
+        relevant["artifacts"] = pdf["artifacts_path"]
+        if pdf["ocr_enabled"]:
+            readers.update(("rapidocr", "onnxruntime"))
+            relevant.update(engine=pdf["ocr_engine"], languages=pdf["ocr_languages"])
+    relevant["readers"] = {name: package_version(name) for name in sorted(readers)}
+    if extension in ("", ".zip"):
+        relevant.update(archive_line_locations=2, archive_extensions=sorted(extensions),
+                        archive_exclude=config["exclude"], archive_limit=config["max_scan_entries"])
+    return hashlib.sha256(json_dump(relevant).encode("utf-8")).hexdigest()
+
+
+def compatible_legacy(config: dict[str, Any], extension: str, digest: str) -> bool:
+    # 1.0.0 did not record the OCR runtime or the selective PDF renderer.
+    formats = {ext.casefold() for ext in config["supported_extensions"]} if extension == ".zip" else {extension}
+    pdf = config["pdf"]
+    if pdf["ocr_enabled"] and (
+        any(EXTRA_TYPES.get(ext) == "image" for ext in formats)
+        or (".pdf" in formats and (pdf["parser"].casefold() == "docling" or pdf.get("selective_ocr")))
+    ):
+        return False
+    return digest == legacy_fingerprint(config, extension)
+
+
+def legacy_fingerprint(config: dict[str, Any], extension: str) -> str:
+    """Reproduce v1.0.0 fingerprints for archives opened in the original runtime."""
     relevant = {
         "parser": PARSER_VERSION,
         "pipeline_version": config["pipeline_version"],

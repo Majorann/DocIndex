@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "doc-index"
-version = "1.0.0"
+version = "1.0.1"
 description = "Incremental local document indexing and search with SQLite FTS5, optional OCR and embeddings"
 readme = "README.md"
 requires-python = ">=3.12"

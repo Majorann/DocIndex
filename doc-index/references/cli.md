@@ -52,7 +52,7 @@ doc_index.py --root <root> queries [--json]
 doc_index.py --root <root> query NAME [--offset N] [--json]
 doc_index.py --root <root> collect <query> [search options] [--max-tokens N] [--per-file N] [--json]
 doc_index.py --root <root> outline <file_id> [--source-hash HASH] [--offset N] [--limit N] [--json]
-doc_index.py --root <root> section <file_id> <chunk_id> [--source-hash HASH] [--offset N] [--limit N] [--json]
+doc_index.py --root <root> section <file_id> <chunk_id> [--source-hash HASH] [--chunk-revision REVISION] [--offset N] [--limit N] [--json]
 doc_index.py --root <root> get <file_id> [--json]
 doc_index.py --root <root> text <file_id> [--json]
 doc_index.py --root <root> embedding-status [--file-id ID] [--json]
@@ -204,6 +204,8 @@ Search uses reciprocal-rank fusion across SQLite FTS5, path/summary metadata, an
   "error_message": null,
   "summary": "...",
   "chunk_id": 91,
+  "chunk_revision": "...",
+  "matched_fields": ["text"],
   "section_title": "3. Cost",
   "snippet": "...",
   "source_locator": {"kind": "pdf_page", "page": 14},

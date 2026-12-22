@@ -64,7 +64,7 @@ def collect(root: Path, search_result: dict, *, max_tokens=2000, per_file=2) -> 
     terms = [word for word in core.query_terms(search_result.get("query", ""))
              if word.upper() not in {"AND", "OR", "NOT", "NEAR"} and len(word) <= 128]
     # Reserve room for all counters before fitting any text.
-    reasons = ("unavailable", "unverified", "duplicate", "per_file", "budget")
+    reasons = ("non_content", "unavailable", "unverified", "duplicate", "per_file", "budget")
     packet = dict(contract_version=core.CONTRACT_VERSION, mode=search_result["mode"], max_tokens=max_tokens, estimated_tokens=max_tokens,
                   truncated=False, skipped=dict.fromkeys(reasons, len(hits)), warnings=["Some sources could not be verified."], quotes=[])
     if "next_offset" in search_result:
@@ -87,6 +87,10 @@ def collect(root: Path, search_result: dict, *, max_tokens=2000, per_file=2) -> 
             fid, cid = hit["file_id"], hit["chunk_id"]
             if cid is None:
                 skipped["unavailable"] += 1
+                continue
+            matches = hit.get("matched_fields")
+            if matches is not None and not {"text", "semantic"}.intersection(matches):
+                skipped["non_content"] += 1
                 continue
             if counts[fid] >= per_file:
                 skipped["per_file"] += 1
@@ -116,6 +120,11 @@ def collect(root: Path, search_result: dict, *, max_tokens=2000, per_file=2) -> 
             if not verified[fid]:
                 skipped["unverified"] += 1
                 continue
+            try:
+                revision = core.chunk_revision(db, fid, cid, hit.get("chunk_revision"))
+            except core.DocIndexError:
+                skipped["unverified"] += 1
+                continue
             body, index = row["body"], row["chunk_index"]
             if (fid, index) in accepted or any(body in q["text"] for q in packet["quotes"]):
                 skipped["duplicate"] += 1
@@ -128,7 +137,7 @@ def collect(root: Path, search_result: dict, *, max_tokens=2000, per_file=2) -> 
                 continue
             quote = dict(file_id=fid, chunk_id=cid, relative_path=row["relative_path"],
                          source_hash=row["source_hash"], source_locator=json.loads(row["locator"]),
-                         offset=start)
+                         offset=start, chunk_revision=revision, matched_fields=matches or [])
             if not _fit(packet, quote, text, terms):
                 skipped["budget"] += 1
                 continue

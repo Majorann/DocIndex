@@ -45,4 +45,6 @@ Within one update, a least-recently-used cache holds up to 128 successful parse 
 
 Folder summaries are refreshed bottom-up for changed folders and their ancestors at each checkpoint. The final checkpoint handles removals. Reading `folder-pending` performs no summary updates.
 
+From 1.0.1, the fingerprint includes readers for the file format and, for ZIP, all enabled member formats. On update, a compatible legacy cache is verified and staged under the new fingerprint. Legacy fingerprints omit some OCR dependencies, so update reparses OCR-capable sources. Other fingerprint changes also trigger a reparse. If chunk text, order, titles and locators are identical, IDs, embeddings and metadata survive. `schema_meta.last_chunk_id` tracks retired IDs. Restoring a backup can rewind that counter, so use the search hit's `chunk_revision` when reading a saved citation.
+
 The pipeline fingerprint covers parser packages, behavior, normalization, and chunking configuration. Embeddings have a separate model/prompt fingerprint. Sub agent document and folder results store caller-supplied fingerprints and are invalidated only along affected document/folder branches.

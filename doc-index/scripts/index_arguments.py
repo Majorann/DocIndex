@@ -297,6 +297,7 @@ def build_parser() -> argparse.ArgumentParser:
         reader.add_argument("file_id", type=int)
         if name == "section":
             reader.add_argument("chunk_id", type=int)
+            reader.add_argument("--chunk-revision", help="pin the indexed chunk returned by search")
         reader.add_argument("--source-hash", help="pin the source revision returned by search")
         reader.add_argument("--offset", type=int, default=0)
         reader.add_argument("--limit", type=int, default=20 if name == "outline" else 4000,
