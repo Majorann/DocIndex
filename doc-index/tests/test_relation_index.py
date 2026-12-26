@@ -114,9 +114,32 @@ class RelationIndexTests(unittest.TestCase):
         core.update_index(self.root)
         with patch.object(relation_index, "MAX_NODES", 2):
             report = self.read("missing", strict=True, require=["act"])
-            self.assertEqual(report["status"], "incomplete")
+            self.assertEqual(report["status"], "success")
             self.assertEqual(report["counts"]["act"], 1)
-            self.assertTrue(report["coverage"]["neighborhood_limited"])
+            self.assertEqual(report["coverage"]["loaded"], 2)
+            links = self.read("relations")
+            self.assertTrue(links["coverage"]["neighborhood_limited"])
+            self.assertEqual(links["results"][0]["kind"], "act")
+
+    def test_set_ignores_weak_party_matches_but_keeps_reviewed_peers(self):
+        self.write("b", "Договор № 99 от 01.03.2026\nООО «Маяк» ИНН 1234567890")
+        self.write("c", "Счёт № 12\nООО «Маяк» ИНН 1234567890")
+        self.write("d", "Платежное поручение № 7 по счету № 12")
+        core.update_index(self.root)
+        self.assertEqual(self.read("relations")["total"], 2)
+        self.assertEqual(self.read("timeline")["total"], 1)
+        for indexed in (True, False):
+            with patch.object(relation_index, "available", return_value=indexed):
+                result = self.read("missing", strict=True, require=["invoice"])
+                self.assertEqual(result["status"], "missing")
+                self.assertEqual(result["excluded"]["conflicting"], 0)
+        relation_decisions.decide(self.root, 1, 3, "confirmed",
+                                  left_hash=core.get_file(self.root, 1)["source_hash"],
+                                  right_hash=core.get_file(self.root, 3)["source_hash"])
+        report = self.read("missing", strict=True, require=["invoice", "payment"])
+        self.assertEqual(report["status"], "success")
+        self.assertEqual(report["coverage"]["loaded"], 3)
+        self.assertEqual(self.read("timeline")["total"], 3)
 
     def test_selective_extraction_preserves_party_rules(self):
         for value in ("ОГРНИП 123456789012345", "АО «Волна»", "ИНН/КПП 1234567890/123456789",

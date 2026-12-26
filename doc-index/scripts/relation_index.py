@@ -143,7 +143,7 @@ def _neighbors(db, ids, *, direct):
         """, (json.dumps(sorted(ids)), MAX_NODES + 1))
 
 
-def _candidates(db, anchor, priority, inn, organization, depth):
+def _candidates(db, anchor, priority, inn, organization, depth, *, linked_only):
     if anchor is None:
         if inn is not None:
             rows = db.execute("SELECT file_id FROM document_entities WHERE field='inn' AND value=? LIMIT ?",
@@ -163,6 +163,10 @@ def _candidates(db, anchor, priority, inn, organization, depth):
             break
         frontier = {row[0] for row in _neighbors(db, frontier, direct=False)} - ids
         ids.update(frontier)
+    # A shared party or identical bytes alone cannot add an unconfirmed file to a set.
+    # Confirmed peers were seeded above, including their numbered neighbors.
+    if linked_only:
+        return ids, ids
     numbered = ids.copy()
     ids.update(row[0] for row in db.execute(
         "SELECT b.file_id FROM document_entities a JOIN document_entities b "
@@ -174,8 +178,8 @@ def _candidates(db, anchor, priority, inn, organization, depth):
     return ids, numbered
 
 
-def read(db, info, anchor, priority, inn, organization, capture_mentions, depth):
-    ids, numbered = _candidates(db, anchor, priority, inn, organization, depth)
+def read(db, info, anchor, priority, inn, organization, capture_mentions, depth, *, linked_only=False):
+    ids, numbered = _candidates(db, anchor, priority, inn, organization, depth, linked_only=linked_only)
     # A common counterparty must not crowd a numbered reference out of the evidence budget.
     order = sorted(ids, key=lambda fid: (fid != anchor, fid not in priority, fid not in numbered, fid))
     budget = MAX_PAYLOAD

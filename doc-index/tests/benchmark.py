@@ -122,6 +122,40 @@ def links(size, repeats):
                 assert found, result
 
 
+def shared_party(pairs, repeats):
+    """Only one numbered act is relevant even when every file shares a party."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        party = '\nООО «Маяк» ИНН 1234567890'
+        for i in range(pairs):
+            number = 10000 + i
+            contract = f"Договор № {number} от 01.02.2025"
+            act = f"Акт выполненных работ № {20000 + i} по договору № {number}."
+            for name, body in (("contract", contract), ("act", act)):
+                (root / f"{name}{i:04d}.txt").write_text(body + party, encoding="utf-8")
+        with patch.object(index_parsing, "parse_document", index.parse_document_in_process):
+            initial = index.init_index(root)
+        assert initial["parsed"] == 2 * pairs and initial["status"] == "success", initial
+        with contextlib.closing(index.connect_db(root, read_only=True)) as db:
+            ids = dict(db.execute("SELECT filename,id FROM files WHERE filename IN ('act0000.txt','contract0000.txt')"))
+        anchor, target = ids["contract0000.txt"], ids["act0000.txt"]
+        for mode in ("missing", "relations", "graph"):
+            def report(_):
+                return document_relations.report(root, mode, anchor, require=["act"])
+            report(0)
+            result = measure("shared_party_" + mode, repeats, report)
+            print(json.dumps({"total": result["total"], "coverage": result["coverage"]}))
+            if result["coverage"]["incomplete"]:
+                continue
+            if mode == "missing":
+                assert result["total"] == 0 and result["counts"] == {"contract": 1, "act": 1}, result
+                assert not any(result.get("excluded", {}).values()), result
+            elif mode == "relations":
+                assert result["total"] == 2 * pairs - 1 and result["results"][0]["file_id"] == target, result
+            else:
+                assert any(e["source"] == f"doc:{target}" and e["target"] == f"doc:{anchor}" for e in result["edges"])
+
+
 def quotes(repeats):
     """Measure exact-phrase retrieval and check whether each small quote actually contains the hit."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -190,10 +224,12 @@ if __name__ == "__main__":
     parser.add_argument("--cold", type=int, default=24)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--links", type=int, default=0, help="size of the linked-document scenario (at least 2)")
+    parser.add_argument("--shared-party", type=int, default=0, help="contract/act pairs with one common INN")
     parser.add_argument("--quotes", action="store_true", help="check exact phrases in four short quotes")
     parser.add_argument("--vectors", type=int, default=0, help="optional synthetic vector count (requires NumPy)")
     args = parser.parse_args()
-    if args.links == 1 or args.links < 0 or args.files == 1 or args.repeats < 1 or min(args.files, args.cold, args.vectors) < 0:
+    if args.links == 1 or args.files == 1 or args.repeats < 1 or min(
+            args.links, args.files, args.cold, args.vectors, args.shared_party) < 0:
         parser.error("Use zero or at least two files, one or more repetitions and nonnegative optional sizes")
     if args.cold:
         cold(args.cold, False)
@@ -202,6 +238,8 @@ if __name__ == "__main__":
         archive(args.files, args.repeats)
     if args.links:
         links(args.links, args.repeats)
+    if args.shared_party:
+        shared_party(args.shared_party, args.repeats)
     if args.quotes:
         quotes(args.repeats)
     if args.vectors:

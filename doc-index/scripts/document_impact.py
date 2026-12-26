@@ -156,7 +156,8 @@ def impact(root, left_id, right_id, *, left_hash=None, right_hash=None, before=N
         for entry, change in zip(selected, changes):
             wanted[entry[0][:3]].append(change)
         priority = relations.reviews.peers(decisions, left_id) | {right_id}
-        docs, scan = relations._scan(root, offset, limit, left_id, priority, snapshot=db, capture_mentions=False)
+        docs, scan = relations._scan(root, offset, limit, left_id, priority, snapshot=db, depth=depth,
+                                     linked_only=True)
         targets = relations.match.reference_targets(docs)
         # Never route a dependency through the replacement itself.
         replacement = docs.pop(right_id, None)

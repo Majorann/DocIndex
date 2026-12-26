@@ -23,7 +23,7 @@ MAX_CHARS = 8_000_000
 
 
 def _scan(root, offset, limit, anchor=None, priority=(), *, snapshot=None, capture_mentions=False,
-          inn=None, organization=None, depth=2):
+          inn=None, organization=None, depth=2, linked_only=False):
     if not 0 <= offset < 2**31 or not 1 <= limit <= 50:
         raise core.DocIndexError("Expected offset 0..2147483647 and limit 1..50", 2)
     documents = {}
@@ -40,7 +40,8 @@ def _scan(root, offset, limit, anchor=None, priority=(), *, snapshot=None, captu
         preferred = set(priority)
         coverage = relation_index.coverage(db, total, readable)
         if coverage is not None:
-            documents = relation_index.read(db, coverage, anchor, preferred, inn, organization, capture_mentions, depth)
+            documents = relation_index.read(db, coverage, anchor, preferred, inn, organization, capture_mentions,
+                                            depth, linked_only=linked_only)
             if anchor is not None and anchor not in documents:
                 raise core.DocIndexError("Expected a readable active file", 4)
             return documents, coverage
@@ -247,7 +248,8 @@ def report(root, mode, file_id, *, include_rejected=False, require=None, offset=
         else:
             import document_graph
         return document_graph.graph(root, file_id, decisions, include_rejected, depth, offset, limit)
-    docs, coverage = _scan(root, offset, limit, file_id, reviews.peers(decisions, file_id, include_rejected))
+    docs, coverage = _scan(root, offset, limit, file_id, reviews.peers(decisions, file_id, include_rejected),
+                           depth=depth, linked_only=mode in {"missing", "timeline", "explore"})
     anchor = docs[file_id]
     links, members = _linked_set(docs, decisions, file_id, include_rejected, depth, strict=strict)
     extra = {}
@@ -277,7 +279,8 @@ def report(root, mode, file_id, *, include_rejected=False, require=None, offset=
     elif mode == "missing":
         items, counts = _gaps(members, decisions, rules)
         included = {d["file_id"] for d in members}
-        excluded = {state: sum(fid not in included and link["resolution"] == state for fid, link in links.items())
+        excluded = {state: sum(fid not in included and link["strength"] == "strong" and link["resolution"] == state
+                               for fid, link in links.items())
                     for state in ("ambiguous", "conflicting")}
         extra = {"counts": counts, "requirements": rules, "strict": strict, "excluded": excluded,
                  "status": "incomplete" if coverage["incomplete"] else ("missing" if items else "success")}

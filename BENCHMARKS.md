@@ -7,10 +7,13 @@ Linux x86_64, Python 3.12.16, SQLite 3.55.0. Median wall time per call / Мед�
 
 | Scenario / Сценарий | 5dae4b0, ms | 1.1.0.dev0, ms | Samples per version / Замеров на версию |
 | --- | ---: | ---: | ---: |
-| Contract → act / От договора к акту, 2 000 TXT | 149.52 | 1.81 | 7 |
-| Act → contract / От акта к договору, 2 000 TXT | 146.72 | 1.85 | 7 |
-| Graph / Граф от договора, 2 000 TXT | 151.01 | 2.10 | 7 |
-| Required act / Проверка наличия акта, 2 000 TXT | 147.56 | 1.71 | 7 |
+| Contract → act / От договора к акту, 2 000 TXT | 145.55 | 1.88 | 7 |
+| Act → contract / От акта к договору, 2 000 TXT | 154.72 | 1.88 | 7 |
+| Graph / Граф от договора, 2 000 TXT | 148.64 | 2.18 | 7 |
+| Required act / Проверка наличия акта, 2 000 TXT | 146.06 | 1.26 | 7 |
+| Required act, one party / Проверка акта при общем ИНН | 296.63 | 1.25 | 7 |
+| All relations, one party / Все связи при общем ИНН | 293.19 | 108.39 | 7 |
+| Graph, one party / Граф при общем ИНН | 322.97 | 141.72 | 7 |
 | Initial fill, in-process / Заполнение в одном процессе, 2 000 TXT | 892.30 | 1 120.73 | 3 |
 | Cold index with isolated workers / Первичная индексация с изоляцией, 12 разных TXT | 1 447.11 | 1 397.21 | 3 |
 | Cold index, identical files / Первичная индексация, 12 копий | 124.88 | 125.86 | 3 |
@@ -29,19 +32,21 @@ Use the **same** [benchmark.py](doc-index/tests/benchmark.py) from this branch i
 
 ```sh
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-python doc-index/tests/benchmark.py --files 0 --cold 0 --links 2000 --repeats 7
+python doc-index/tests/benchmark.py --files 0 --cold 0 --links 2000 --shared-party 1000 --repeats 7
 python doc-index/tests/benchmark.py --files 2000 --cold 12 --links 2001 --quotes --repeats 5 --vectors 50000
 ```
 
 ### Interpretation / Что показывают замеры
 
-- Both versions found the act in the 2,000-file case. The four link timings exclude a warm-up and CLI startup. This sparse archive contains one contract, one matching act added last and unrelated notes. At 2,001 files, the old forward scan flagged incomplete coverage and missed the act. The new index loaded two candidates and found it. SQLite page size × page count grew from 2,994,176 to 3,424,256 bytes (+14.4%) on that archive.
+- Both versions found the act in the 2,000-file case. The seven link timings exclude a warm-up and CLI startup. This sparse archive contains one contract, one matching act added last and unrelated notes. At 2,001 files, the old forward scan flagged incomplete coverage and missed the act. The new index loaded two candidates and found it. SQLite page size × page count grew from 2,994,176 to 3,424,256 bytes (+14.4%) on that archive.
+- In the shared-party archive, 1,000 contract/act pairs have the same organization and tax ID. Completeness checks loaded just the matching pair. Relations and graph still considered all 2,000 documents, returning 1,999 links and 2,002 edges respectively, including weak matches. Timings cover the first page with totals.
 - In the separate 2,000-file update workload across 200 folders, the initial in-process fill cost 25.6% more to persist the relationships. It uses one batch and excludes isolated worker startups. Timed updates use normal workers. Small differences may reflect noise.
-- All four files matched the exact phrase in both versions. With a separate 512-token estimate per file, the phrase appeared in 0/4 baseline excerpts and 4/4 new excerpts. Vector results matched in all ten positions using seeded 384-dimensional vectors and a precomputed query. These synthetic tests exclude OCR, model inference and dense graphs.
+- All four files matched the exact phrase in both versions. With a separate 512-token estimate per file, the phrase appeared in 0/4 baseline excerpts and 4/4 new excerpts. Vector results matched in all ten positions using seeded 384-dimensional vectors and a precomputed query. These synthetic tests exclude OCR and model inference.
 
-- На 2 000 файлах обе версии нашли акт. Первые четыре строки измерены после прогрева без запуска CLI. В архиве один договор, один акт, добавленный последним, и посторонние записки. На 2 001 файле старый поиск от договора предупредил о неполном охвате и пропустил акт. Новый индекс загрузил двух кандидатов и нашёл акт. Размер базы по числу и размеру страниц SQLite вырос с 2 994 176 до 3 424 256 байт (+14,4%).
+- На 2 000 файлах обе версии нашли акт. Первые семь строк измерены после прогрева без запуска CLI. В архиве один договор, один акт, добавленный последним, и посторонние записки. На 2 001 файле старый поиск от договора предупредил о неполном охвате и пропустил акт. Новый индекс загрузил двух кандидатов и нашёл акт. Размер базы по числу и размеру страниц SQLite вырос с 2 994 176 до 3 424 256 байт (+14,4%).
+- В архиве с общим контрагентом у 1 000 пар «договор и акт» совпадают организация и ИНН. Для проверки комплекта загружены только два документа. Полный поиск связей и граф по-прежнему учитывают все 2 000 файлов, включая слабые совпадения. Найдены 1 999 связей и 2 002 ребра соответственно. Замер включает расчёт итогов и формирование первой страницы.
 - В отдельном архиве из 2 000 TXT в 200 папках заполнение базы в одном процессе замедлилось на 25,6% из-за сохранения связей. Здесь использован один пакет без запуска отдельных процессов для парсера. Обновления измерялись в обычном режиме. Небольшие различия могут быть шумом.
-- Оба поиска по точной фразе нашли все четыре файла. При отдельном бюджете в 512 оценочных токенов на файл фраза попала в 0 из 4 старых цитат и во все 4 новые. Для синтетических векторов размерности 384 и готового вектора запроса совпали все десять результатов и их порядок. OCR, запуск моделей и архивы с большим числом связей на документ здесь не измерялись.
+- Оба поиска по точной фразе нашли все четыре файла. При отдельном бюджете в 512 оценочных токенов на файл фраза попала в 0 из 4 старых цитат и во все 4 новые. Для синтетических векторов размерности 384 и готового вектора запроса совпали все десять результатов и их порядок. Скорость OCR и работы моделей здесь не измерялась.
 
 ## 0.3.0 → 0.4.0 · Historical results / Предыдущие замеры
 
