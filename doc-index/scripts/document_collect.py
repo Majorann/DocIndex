@@ -27,16 +27,20 @@ def _overlap(left: str, right: str) -> int:
     return 0
 
 
-def _fit(packet: dict, quote: dict, text: str, terms: list[str], budget: int) -> bool:
+def _fit(packet: dict, quote: dict, text: str, terms: list[str], budget: int, span=None) -> bool:
     packet["quotes"].append(quote)
     quote.update(text=text, truncated=False)
     if _tokens(packet) <= budget:
         return True
-    # Keep a literal match in the window even when the hit is late in a chunk.
-    focus = min((m.start() for word in terms if (m := re.search(re.escape(word), text, re.I))), default=0)
+    # Prefer the FTS match. Semantic and legacy hits may only have literal terms.
+    focus = span[0] if span else min(
+        (m.start() for word in terms if (m := re.search(re.escape(word), text, re.I))), default=0)
     base = quote["offset"]
+
     def window(size: int) -> None:
         start = min(len(text) - size, max(0, focus - size // 3))
+        if span:
+            start = max(start, span[1] - size)
         quote.update(offset=base + start, text=text[start:start + size])
 
     low, high = 0, len(text)
@@ -47,7 +51,7 @@ def _fit(packet: dict, quote: dict, text: str, terms: list[str], budget: int) ->
             low = mid
         else:
             high = mid
-    if low < 16:
+    if low < 16 or (span and low < span[1] - span[0]):
         packet["quotes"].pop()
         return False
     window(low)
@@ -95,14 +99,19 @@ def collect(root: Path, search_result: dict, *, max_tokens=2000, per_file=2, sha
             if counts[fid] >= per_file:
                 skipped["per_file"] += 1
                 continue
+            span = hit.get("match_span")
+            base = max(0, span[0] - cap // 3, span[1] - cap) if span and span[1] > cap else 0
+            if span and (base > span[0] or span[0] >= span[1]):
+                skipped["budget"] += 1
+                continue
             row = db.execute(
                 """SELECT f.relative_path, f.source_hash, f.pipeline_fingerprint, c.chunk_index,
-                          substr(c.text,1,?) AS body, length(c.text) AS body_size,
+                          substr(c.text,?,?) AS body, length(c.text) AS body_size,
                           substr(c.source_locator_json,1,?) AS locator
                    FROM chunks c JOIN files f ON f.id=c.file_id
                    WHERE c.id=? AND f.id=? AND f.source_hash=? AND f.relative_path=?
                      AND f.lifecycle_status='active' AND f.parse_status='success'""",
-                (cap, cap, cid, fid, hit["source_hash"], hit["relative_path"]),
+                (base + 1, cap, cap, cid, fid, hit["source_hash"], hit["relative_path"]),
             ).fetchone()
             if row is None:
                 skipped["unverified"] += 1
@@ -131,18 +140,26 @@ def collect(root: Path, search_result: dict, *, max_tokens=2000, per_file=2, sha
                 continue
             start = _overlap(accepted.get((fid, index - 1), ""), body)
             end = len(body) - _overlap(body, accepted.get((fid, index + 1), ""))
+            if span:
+                # Never trim the hit away when adjacent chunks overlap.
+                if span[1] > base + len(body):
+                    skipped["budget"] += 1
+                    continue
+                start = min(start, span[0] - base)
+                end = max(end, span[1] - base)
+                span = (span[0] - base - start, span[1] - base - start)
             text = body[start:end]
             if not text.strip():
                 skipped["duplicate"] += 1
                 continue
             quote = dict(file_id=fid, chunk_id=cid, relative_path=row["relative_path"],
                          source_hash=row["source_hash"], source_locator=json.loads(row["locator"]),
-                         offset=start, chunk_revision=revision, matched_fields=matches or [])
+                         offset=base + start, chunk_revision=revision, matched_fields=matches or [])
             budget = max_tokens
             if share_budget:
                 used = _tokens(packet)
                 budget = min(max_tokens, used + max(160, (max_tokens - used) // (len(hits) - position)))
-            if not _fit(packet, quote, text, terms, budget):
+            if not _fit(packet, quote, text, terms, budget, span):
                 skipped["budget"] += 1
                 continue
             quote["truncated"] = len(quote["text"]) < row["body_size"]

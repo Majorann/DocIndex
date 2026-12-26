@@ -75,13 +75,15 @@ class ServerIntegrationTests(unittest.IsolatedAsyncioTestCase):
         index.init_index(self.root)
 
     @contextlib.asynccontextmanager
-    async def session(self, maintenance=False, timeout=30):
+    async def session(self, maintenance=False, timeout=30, profile="full"):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
 
         args = [str(SCRIPTS / "mcp_server.py"), "--root", str(self.root)]
         if maintenance:
             args = [str(SCRIPTS / "doc_index.py"), "--root", str(self.root), "mcp", "--allow-update"]
+        if profile != "full":
+            args.extend(["--profile", profile])
         params = StdioServerParameters(command=sys.executable, args=args, cwd=self.root.parent,
                                        env={**os.environ, "HF_HUB_OFFLINE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
         async with stdio_client(params) as (reader, writer):
@@ -97,6 +99,19 @@ class ServerIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(reply.isError, reply.content)
         self.assertEqual(json.loads(reply.content[0].text), reply.structuredContent)
         return reply.structuredContent
+
+    async def test_lite_profile_restricts_listing_and_dispatch(self):
+        async with self.session(profile="lite") as client:
+            names = {t.name for t in (await client.list_tools()).tools}
+            self.assertEqual(names, mcp_server.LITE_TOOLS)
+            self.assertEqual((await self.call(client, "document_map"))["unreadable"], 1)
+            self.assertTrue((await client.call_tool("document_stats", {})).isError)
+            self.assertTrue((await client.call_tool("document_update", {})).isError)
+        multi = mcp_server.exposed_tools({"one": self.root}, False, "lite")
+        self.assertEqual(set(multi), mcp_server.LITE_TOOLS | {"document_collections"})
+        self.assertIn("collection", multi["document_map"][1]["required"])
+        self.assertEqual(set(mcp_server.exposed_tools(self.root, True, "lite")),
+                         mcp_server.LITE_TOOLS | set(mcp_server.WRITE_TOOLS))
 
     async def test_search_get_evidence_and_text_paging(self):
         async with self.session() as client:

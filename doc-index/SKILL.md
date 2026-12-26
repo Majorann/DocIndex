@@ -26,6 +26,8 @@ powershell -File <skill-dir>/scripts/doc-index.ps1 --root <document-root> <comma
 
 Read [references/cli.md](references/cli.md) for commands and contracts. Read [references/runtime.md](references/runtime.md) for setup or runtime failures. Read [references/schema.md](references/schema.md) only when diagnosing or extending storage.
 
+For unfamiliar archives, use `map --json` or MCP `document_map` to browse one folder level at a time. Use `missing FILE_ID --strict --require act --json` for conservative completeness checks. Inspect `coverage`, `excluded` and unresolved references. A partial result cannot establish that a document is absent.
+
 ## Collections and maintenance
 
 Use the explicit [collection catalog](references/collections.md) when provided. Keep collection name and file ID together in every citation and follow-up. Report unavailable archives. A server with multiple roots accepts only the startup allowlist and provides read-only tools.

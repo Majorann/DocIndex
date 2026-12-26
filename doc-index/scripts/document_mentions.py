@@ -50,6 +50,16 @@ _DASHES = str.maketrans("–—‑", "---")
 _MAX_CHUNKS = 1000
 _MAX_REFERENCES = 500
 _MAX_FIELD_VALUES = 500
+_HAS_MARK = re.compile(_MARK, re.I)
+
+
+def _reference_date(trailing):
+    prefix = _AFTER_NUMBER.match(trailing)
+    if prefix:
+        for date in entity_extraction.extract(trailing[prefix.end():prefix.end() + 64], fields={"dates"}):
+            if date["start"] == 0:
+                return date["value"], prefix.end() + date["end"]
+    return None, 0
 
 
 def _kind(match):
@@ -71,7 +81,7 @@ def _heading(text):
     # A date following a related document number belongs to that document.
     date_text = trailing[date_prefix.end():] if date_prefix else trailing.lstrip()
     date = next(
-        (item["value"] for item in entity_extraction.extract(date_text[:100])
+        (item["value"] for item in entity_extraction.extract(date_text[:100], fields={"dates"})
          if item["field"] == "dates" and item["start"] == 0),
         None,
     )
@@ -142,9 +152,9 @@ def inspect_document(db, row, *, max_chars=100_000, capture_mentions=False, pdf_
         if len(extracted) == _MAX_FIELD_VALUES:
             truncated = True
         else:
-            for item in entity_extraction.extract(text):
+            for item in entity_extraction.extract(text, fields=entity_extraction.PARTY_FIELDS):
                 name, value = item["field"], item["value"]
-                if capture_mentions and name in {"organizations", "inn", "ogrn", "ogrnip", "parties", "persons"}:
+                if capture_mentions:
                     mentions.setdefault((name, value), {"chunk_id": chunk["id"], "quote": item["raw"]})
                 if name in view["fields"] or (name, value) in extracted:
                     continue
@@ -153,22 +163,28 @@ def inspect_document(db, row, *, max_chars=100_000, capture_mentions=False, pdf_
                     break
                 extracted.add((name, value))
                 fields.setdefault(name, []).append(value)
+        if not _HAS_MARK.search(text):
+            continue
         for match in _TYPED.finditer(text):
             ref_kind, ref_number = _kind(match), _number(match["number"])
             if capture_mentions and ref_kind == "contract":
                 mentions.setdefault(("contract_numbers", ref_number),
                                     {"chunk_id": chunk["id"], "quote": match[0][:512]})
-            key = (ref_kind, ref_number.casefold())
-            if number and key == (kind, number.casefold()):
+            if number and (ref_kind, ref_number.casefold()) == (kind, number.casefold()):
                 continue
+            ref_date, extra = _reference_date(text[match.end():match.end() + 96])
+            key = (ref_kind, ref_number.casefold(), ref_date)
             if key in references:
                 continue
             if len(references) == _MAX_REFERENCES:
                 truncated = True
                 break
+            quote = text[match.start():match.end() + extra]
             references[key] = {"kind": ref_kind, "number": ref_number,
-                               "chunk_id": chunk["id"], "quote": match[0][:512]}
-            if len(match[0]) > 512:
+                               "chunk_id": chunk["id"], "quote": quote[:512]}
+            if ref_date:
+                references[key]["date"] = ref_date
+            if len(quote) > 512:
                 references[key]["quote_truncated"] = True
     if remaining == max_chars:
         kind, number, date = filename_kind, filename_number, filename_date

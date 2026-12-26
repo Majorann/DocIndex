@@ -129,6 +129,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         root = document_collections.select(args.catalog.expanduser().absolute(), args.collection)
     else:
         root = resolve_root(args.root)
+    if command == "map":
+        if __package__:
+            from .document_list import document_map
+        else:
+            from document_list import document_map
+        return document_map(root, folder=args.folder, offset=args.offset, limit=args.limit)
     if command == "queries":
         if __package__:
             from . import document_queries
@@ -167,7 +173,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 organization=args.organization, offset=args.offset, limit=args.limit, threshold=args.threshold)
         return document_relations.report(root, command, args.file_id, offset=args.offset, limit=args.limit,
             include_rejected=getattr(args, "include_rejected", False), require=getattr(args, "require", None),
-            depth=getattr(args, "depth", 2))
+            depth=getattr(args, "depth", 2), strict=getattr(args, "strict", False))
     if command == "impact":
         if __package__:
             from .document_impact import impact
@@ -332,7 +338,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 from .mcp_server import serve
             else:
                 from mcp_server import serve
-            return serve(args.root, allow_update=args.allow_update, catalog=args.catalog, names=args.collection)
+            return serve(args.root, allow_update=args.allow_update, catalog=args.catalog, names=args.collection,
+                         profile=args.profile)
         if args.command == "query" or getattr(args, "save_query", None) is not None:
             if __package__:
                 from . import document_queries
@@ -358,6 +365,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             document_export.export(payload, args.export, args.output)
             if payload.get("next_offset") is not None:
                 print(f"More results available at --offset {payload['next_offset']}", file=sys.stderr)
+            if args.command == "missing" and args.strict and payload["status"] != "success":
+                return 1
             return 0
         if args.command == "tables" and args.csv:
             return 0

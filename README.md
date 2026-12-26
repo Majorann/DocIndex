@@ -13,6 +13,8 @@ Download the wheel and SHA256SUMS from [GitHub Releases](https://github.com/Majo
 
 **Upgrading from 1.0.0.** Run `doc-index --root ./documents update` with the readers and OCR models used for that archive available. Schema 2 stays in place. The first update may repeat OCR and stage new cache files. Review `cache-prune` before using `--apply`. Repeat saved searches to obtain fresh citation IDs.
 
+**Development version 1.1.0.dev0.** The archive map, indexed links, strict checks, Explore, Graph and Impact require this checkout. The 1.0.1 release predates these commands. Run `doc-index --root ./documents update` once to build the link index from existing chunks. Back up important indexes before testing a development version.
+
 ## Try it on two sample files
 
 Use Python 3.12 with SQLite FTS5. Run these commands from the repository root. The basic CLI works without installing third-party runtime packages or downloading models.
@@ -79,7 +81,13 @@ DocIndex 1.0 retains SQLite schema 2. Run `doc-index --root ./documents check` a
 
 Use `update --extract` to populate saved metadata and refresh amount labels. For a full register, run `doc-index --root ./documents registry --fields organizations,inn,amounts --all --export xlsx --output ./register.xlsx`. Use `stats --overview` to inspect coverage, storage and scan durations. See [registries and exports](doc-index/references/cli.md#registries-and-exports) for saved queries, grouping and output formats.
 
+## Navigate an archive
+
+Run `doc-index --root ./documents map --json` for direct files and a summary of each immediate subfolder. Drill down with `map --folder Contracts`. The MCP server accepts `--profile lite` for seven read tools including `document_map` and `document_explore`.
+
 ## Linked documents
+
+Use `missing 12 --require act --strict` to exclude ambiguous and conflicting suggestions. The command exits with code 1 on gaps or incomplete coverage. A dated reference can distinguish two contracts with the same number. `graph 12 --depth 3` follows numbered links up to three hops. The default is two, the maximum five.
 
 Use [`document_explore`](doc-index/references/mcp.md#explore-a-linked-set) over MCP for a linked set with verified excerpts and missing references. Run [`graph 12`](doc-index/references/relations.md#типизированный-граф) to inspect inferred edge types. With two indexed revisions, [`impact 12 19`](doc-index/references/impact.md) finds changed values in files linked to the earlier revision. Review the evidence before drawing conclusions.
 

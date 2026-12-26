@@ -8,11 +8,13 @@ from collections import defaultdict
 
 if __package__:
     from . import doc_index as core, document_mentions, relation_decisions as reviews, relation_matching as match
+    from . import relation_index
 else:
     import doc_index as core
     import document_mentions
     import relation_decisions as reviews
     import relation_matching as match
+    import relation_index
 
 
 KINDS = {"contract", "addendum", "specification", "appendix", "invoice", "act", "payment", "other"}
@@ -20,7 +22,8 @@ MAX_FILES = 2000
 MAX_CHARS = 8_000_000
 
 
-def _scan(root, offset, limit, anchor=None, priority=(), *, snapshot=None, capture_mentions=False):
+def _scan(root, offset, limit, anchor=None, priority=(), *, snapshot=None, capture_mentions=False,
+          inn=None, organization=None, depth=2):
     if not 0 <= offset < 2**31 or not 1 <= limit <= 50:
         raise core.DocIndexError("Expected offset 0..2147483647 and limit 1..50", 2)
     documents = {}
@@ -35,6 +38,12 @@ def _scan(root, offset, limit, anchor=None, priority=(), *, snapshot=None, captu
         eligible = active + " AND parse_status IN ('success','empty')"
         readable = db.execute("SELECT COUNT(*) " + eligible).fetchone()[0]
         preferred = set(priority)
+        coverage = relation_index.coverage(db, total, readable)
+        if coverage is not None:
+            documents = relation_index.read(db, coverage, anchor, preferred, inn, organization, capture_mentions, depth)
+            if anchor is not None and anchor not in documents:
+                raise core.DocIndexError("Expected a readable active file", 4)
+            return documents, coverage
         db.create_function("preferred", 1, lambda fid: int(fid in preferred))
         order = " ORDER BY id=? DESC, preferred(id) DESC, id" if anchor else " ORDER BY id"
         params = (anchor, MAX_FILES) if anchor else (MAX_FILES,)
@@ -53,7 +62,7 @@ def _scan(root, offset, limit, anchor=None, priority=(), *, snapshot=None, captu
         raise core.DocIndexError("Expected a readable active file", 4)
     partial = sum(d["truncated"] or d["partial_pdf"] for d in documents.values())
     partial_pdfs = sum(d["partial_pdf"] for d in documents.values())
-    return documents, {"active": total, "scanned": len(documents), "unreadable": total - readable,
+    return documents, {"strategy": "scan", "active": total, "scanned": len(documents), "unreadable": total - readable,
                        "skipped": readable - len(documents), "partial_documents": partial, "partial_pdfs": partial_pdfs,
                        "incomplete": bool(total != len(documents) or partial)}
 
@@ -83,7 +92,7 @@ def counterparty(root, *, inn=None, organization=None, file_id=None, threshold=N
         raise core.DocIndexError("Expected a 10 or 12 digit INN", 2)
     if organization is not None and not organization.strip():
         raise core.DocIndexError("Expected a non-empty organization", 2)
-    docs, coverage = _scan(root, offset, limit)
+    docs, coverage = _scan(root, offset, limit, inn=inn, organization=organization)
     items = []
     for doc in docs.values():
         fields = doc["fields"]
@@ -124,20 +133,14 @@ def _link(anchor, doc, decision):
                 strength="strong" if strong else "weak", conflicts=match.conflicts(anchor, doc))
 
 
-def _indirect(docs, members, decisions, links):
+def _indirect(docs, members, decisions, links, strict):
     """Follow one additional explicit reference, avoiding ambiguous targets."""
     anchor = members[0]
     direct = {d["file_id"] for d in members}
-    targets = defaultdict(dict)
-    for doc in docs.values():
-        for number in doc["numbers"]:
-            key = doc["kind"], match.number_key(number)
-            copies = targets[key]
-            if doc["source_hash"] not in copies or doc["file_id"] in direct:
-                copies[doc["source_hash"]] = doc
+    targets = match.reference_targets(docs, direct)
     for source in docs.values():
         for ref in source["references"]:
-            candidates = targets.get((ref["kind"], match.number_key(ref["number"])), {})
+            candidates = match.compatible_targets(targets, ref)
             if len(candidates) != 1:
                 continue
             target = next(iter(candidates.values()))
@@ -154,9 +157,15 @@ def _indirect(docs, members, decisions, links):
             if link is None:
                 link = dict(_identity(doc), **decision, reasons=[], conflicts=match.conflicts(anchor, doc),
                             evidence_truncated=False)
-            if any(c["kind"] == "different_contract_number" for c in link["conflicts"]):
+            if any(c["kind"] in {"different_contract_number", "different_reference_date"}
+                   for c in link["conflicts"]):
+                continue
+            if strict and (link["conflicts"] or match.conflicts(via, doc)):
                 continue
             link["strength"] = "strong"
+            link["resolution"] = match.resolution(link, targets)
+            if strict and link["resolution"] != "probable":
+                continue
             link["reasons"].insert(0, {"kind": "indirect_reference", "via_file_id": via["file_id"],
                                        "source_file_id": source["file_id"], "target_file_id": target["file_id"],
                                        "reference": ref, "strength": "strong"})
@@ -177,11 +186,16 @@ def _gaps(members, decisions, rules):
     for doc in members:
         for ref in doc["references"]:
             candidates = targets[ref["kind"], match.number_key(ref["number"])]
-            if any(other["file_id"] != doc["file_id"] and
-                   _review(decisions, doc, other)["status"] != "rejected" for other in candidates):
-                continue
-            gaps.append({"kind": "unresolved_reference", "source_file_id": doc["file_id"],
-                         "reference": ref, "scope": "linked_documents"})
+            for other in candidates:
+                if other["file_id"] == doc["file_id"]:
+                    continue
+                status = _review(decisions, doc, other)["status"]
+                dated = ref.get("date") and other["date"]
+                if status == "confirmed" or (status != "rejected" and (not dated or ref["date"] == other["date"])):
+                    break
+            else:
+                gaps.append({"kind": "unresolved_reference", "source_file_id": doc["file_id"],
+                             "reference": ref, "scope": "linked_documents"})
     for kind, count in rules.items():
         found = len(inventory[kind])
         if found < count:
@@ -190,10 +204,11 @@ def _gaps(members, decisions, rules):
     return gaps, {k: len(v) for k, v in inventory.items()}
 
 
-def _linked_set(docs, decisions, file_id, include_rejected, depth):
+def _linked_set(docs, decisions, file_id, include_rejected, depth, *, strict=False):
     anchor = docs[file_id]
     links = {}
     members = [anchor]
+    targets = match.reference_targets(docs)
     for fid, doc in docs.items():
         if fid == file_id:
             continue
@@ -204,14 +219,24 @@ def _linked_set(docs, decisions, file_id, include_rejected, depth):
         if not link:
             continue
         links[fid] = link
-        if link["status"] == "confirmed" or (link["status"] == "suggested" and link["strength"] == "strong"):
+        link["resolution"] = match.resolution(link, targets)
+        eligible = link["status"] == "suggested" and link["strength"] == "strong"
+        if strict:
+            eligible &= link["resolution"] == "probable"
+        elif any(c["kind"] in {"different_reference_date", "different_contract_date"} for c in link["conflicts"]):
+            eligible = False
+        if link["status"] == "confirmed" or eligible:
             members.append(doc)
-    if depth == 2:
-        _indirect(docs, members, decisions, links)
+    for _ in range(1, depth):
+        previous = len(members)
+        _indirect(docs, members, decisions, links, strict)
+        if len(members) == previous:
+            break
     return links, members
 
 
-def report(root, mode, file_id, *, include_rejected=False, require=None, offset=0, limit=10, depth=2):
+def report(root, mode, file_id, *, include_rejected=False, require=None, offset=0, limit=10, depth=2,
+           strict=False):
     if not 1 <= file_id < 2**63:
         raise core.DocIndexError("Expected a positive file ID", 2)
     rules = _rules(require)
@@ -222,22 +247,22 @@ def report(root, mode, file_id, *, include_rejected=False, require=None, offset=
         else:
             import document_graph
         return document_graph.graph(root, file_id, decisions, include_rejected, depth, offset, limit)
-    docs, coverage = _scan(root, offset, limit, file_id, reviews.peers(decisions, file_id))
+    docs, coverage = _scan(root, offset, limit, file_id, reviews.peers(decisions, file_id, include_rejected))
     anchor = docs[file_id]
-    links, members = _linked_set(docs, decisions, file_id, include_rejected, depth)
+    links, members = _linked_set(docs, decisions, file_id, include_rejected, depth, strict=strict)
     extra = {}
     if mode == "relations":
         items = sorted(links.values(), key=lambda x: (x["status"] != "confirmed", x["status"] == "rejected",
                                               x["strength"] != "strong", x["file_id"]))
     elif mode == "explore":
         if __package__:
-            from .document_graph import describe_reference, reference_targets
+            from .document_graph import describe_reference
         else:
-            from document_graph import describe_reference, reference_targets
+            from document_graph import describe_reference
         gaps, counts = _gaps(members, decisions, rules)
         items = sorted((links[d["file_id"]] for d in members[1:]),
                        key=lambda x: (x["status"] != "confirmed", not x["date"], x["date"], x["file_id"]))
-        targets = reference_targets(docs)
+        targets = match.reference_targets(docs)
         for link in items[offset:offset + limit]:
             for reason in link["reasons"][:3]:
                 if reason["kind"] in {"explicit_reference", "indirect_reference"}:
@@ -251,7 +276,11 @@ def report(root, mode, file_id, *, include_rejected=False, require=None, offset=
         items = sorted(events, key=lambda x: (not x["date"], x["date"], x["file_id"]))
     elif mode == "missing":
         items, counts = _gaps(members, decisions, rules)
-        extra = {"counts": counts, "requirements": rules}
+        included = {d["file_id"] for d in members}
+        excluded = {state: sum(fid not in included and link["resolution"] == state for fid, link in links.items())
+                    for state in ("ambiguous", "conflicting")}
+        extra = {"counts": counts, "requirements": rules, "strict": strict, "excluded": excluded,
+                 "status": "incomplete" if coverage["incomplete"] else ("missing" if items else "success")}
     else:
         raise core.DocIndexError("Unknown relation report", 2)
     return {"anchor": _identity(anchor), **extra, **_page(items, coverage, offset, limit)}

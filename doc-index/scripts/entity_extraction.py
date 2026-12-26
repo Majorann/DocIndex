@@ -14,6 +14,10 @@ _MONTHS = (
     "января февраля марта апреля мая июня июля августа сентября октября ноября декабря"
 ).split()
 _ROLE = r"генеральный директор|директор|главный бухгалтер|представитель|подписант"
+# Every party rule below needs a quote, a role label, an identifier label or a field delimiter.
+# Keep this inexpensive guard in sync with the rules when adding new kinds of party.
+PARTY_FIELDS = ("organizations", "parties", "inn", "ogrn", "ogrnip", "persons")
+_PARTY_HINT = re.compile(rf'[«"“:=]|\b(?:ИНН|ОГРН|Ф\.?И\.?О|{_ROLE})', re.I)
 _NAME_PART = r"[А-ЯЁ][а-яё]{1,39}(?:-[А-ЯЁ][а-яё]{1,39})?"
 _NAME = rf"{_NAME_PART}{_SPACE}+(?:(?:{_NAME_PART}{_SPACE}+{_NAME_PART})|(?:[А-ЯЁ]\.{_SPACE}{{0,4}}[А-ЯЁ]\.))"
 
@@ -120,11 +124,15 @@ _AMOUNT_LABEL = re.compile(
 )
 
 
-def extract(text: str) -> list[dict]:
+def extract(text: str, *, fields=None) -> list[dict]:
     """Return matches in text order, with half-open Python string offsets."""
+    if fields == PARTY_FIELDS and not _PARTY_HINT.search(text):
+        return []
     matches = {}
     contract_spans = set()
     for field, pattern in _PATTERNS:
+        if fields is not None and field not in fields:
+            continue
         for match in pattern.finditer(text):
             start, end = match.span("value")
             raw = text[start:end]

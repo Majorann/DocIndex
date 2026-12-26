@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-VERSION = "1.0.1"
+VERSION = "1.1.0.dev0"
 CONTRACT_VERSION = 1
 SCHEMA_VERSION = 2
 PARSER_VERSION = "doc-index-parser-v5"

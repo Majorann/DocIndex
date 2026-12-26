@@ -96,7 +96,14 @@ SEARCH = {
     **SEARCH_OPTIONS, **FILTERS,
 }
 
+LITE_TOOLS = {"document_status", "document_map", "document_search", "document_collect", "document_evidence",
+              "document_section", "document_explore"}
 READ_TOOLS = {
+    "document_map": (
+        "Browse direct files and immediate subfolders by count, document kind and extension. "
+        "Pass a returned subfolder to drill down. Missing kinds require an index update.",
+        parameters({**PAGE, "folder": FILTERS["folder"]}),
+    ),
     "document_extract": (
         "Preview local classification and field counts without writing. Pass field to page through evidence.",
         parameters({**FILE, **PAGE, "field": string("Built-in or configured field name.", 64)}, "file_id"),
@@ -151,6 +158,7 @@ READ_TOOLS = {
         "Explore one linked set in this archive. Prefers readable text or semantic hits. "
         "Pin file_id to choose another anchor. Only quotes are source-verified. Check status and coverage.",
         parameters({"query": SEARCH["query"], "mode": SEARCH_OPTIONS["mode"], "file_id": ID,
+                    "strict": {"type": "boolean", "description": "Exclude ambiguous or conflicting suggestions."},
                     "limit": integer(1, 20, 6), "depth": integer(1, 2, 2),
                     "max_tokens": integer(768, 8000, 2000),
                     "require": {"type": "array", "maxItems": 8, "items": string("KIND or KIND:COUNT", 32)}},
@@ -221,7 +229,7 @@ READ_TOOLS = {
         "Show typed edges and indexed evidence for one file. Status reviews the pair only. "
         "Types are suggestions. Verify evidence before citing. Follow next_offset for more edges.",
         parameters({**PAGE, "file_id": ID, "include_rejected": {"type": "boolean"},
-                    "depth": integer(1, 2, 2)}, "file_id"),
+                    "depth": integer(1, 5, 2)}, "file_id"),
     ),
     "document_relations": (
         "List confirmed and suggested links with evidence and possible conflicts.",
@@ -234,7 +242,9 @@ READ_TOOLS = {
     "document_missing": (
         "Find unresolved references and gaps. Optional require entries like invoice or act:2 count distinct documents. "
         "Kinds: contract, addendum, specification, appendix, invoice, act, payment, other. Check coverage.",
-        parameters({**PAGE, "file_id": ID, "require": {"type": "array", "maxItems": 8,
+        parameters({**PAGE, "file_id": ID, "strict": {"type": "boolean",
+                    "description": "Exclude ambiguous or conflicting suggestions."},
+                    "require": {"type": "array", "maxItems": 8,
                     "items": string("KIND or KIND:COUNT", 32)}}, "file_id"),
     ),
     "document_versions": (
@@ -494,6 +504,12 @@ def execute(root: Path, name: str, args: dict, allow_update: bool) -> dict:
                           **{k: args[k] for k in ("fields", "missing", "conflict", "group_by", "sum_field", "offset")
                              if k in args})
         return report["totals"] if totals_only else report
+    if name == "document_map":
+        if __package__:
+            from .document_list import document_map
+        else:
+            from document_list import document_map
+        return document_map(root, **args)
     if name == "document_stats":
         if __package__:
             from .document_list import document_stats
@@ -632,7 +648,19 @@ def execute_collections(roots, name, args):
     return {"collection": key, **result}
 
 
-async def run_server(root: Path | dict[str, Path], allow_update: bool) -> None:
+def exposed_tools(root, allow_update, profile):
+    if profile not in ("full", "lite"):
+        raise core.DocIndexError("Expected MCP profile full or lite", 2)
+    multi = isinstance(root, dict)
+    tools = collection_tools(root) if multi else dict(READ_TOOLS)
+    if profile == "lite":
+        tools = {k: v for k, v in tools.items() if k in LITE_TOOLS or k == "document_collections"}
+    if allow_update and not multi:
+        tools.update(WRITE_TOOLS)
+    return tools
+
+
+async def run_server(root: Path | dict[str, Path], allow_update: bool, profile="full") -> None:
     from mcp import types
     from mcp.server import Server
     from mcp.server.stdio import stdio_server
@@ -644,7 +672,7 @@ async def run_server(root: Path | dict[str, Path], allow_update: bool) -> None:
         "Pass source_hash and chunk_revision from search. Preserve relative_path, file_id, chunk_id and source_locator. Summaries are not original text."
         + (" List document_collections first. Preserve collection for every follow-up call." if multi else "")
     ))
-    tools = collection_tools(root) if multi else {**READ_TOOLS, **(WRITE_TOOLS if allow_update else {})}
+    tools = exposed_tools(root, allow_update, profile)
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:
@@ -659,7 +687,9 @@ async def run_server(root: Path | dict[str, Path], allow_update: bool) -> None:
     @server.call_tool()
     async def call_tool(name: str, arguments: dict[str, Any]) -> types.CallToolResult:
         try:
-            args = normalize_numbers(arguments, tools[name][1]) if name in tools else arguments
+            if name not in tools:
+                raise core.DocIndexError("Unknown or disabled tool.", 2)
+            args = normalize_numbers(arguments, tools[name][1])
             loop = asyncio.get_running_loop()
             if multi:
                 data = await loop.run_in_executor(pool, execute_collections, root, name, args)
@@ -694,7 +724,7 @@ async def run_server(root: Path | dict[str, Path], allow_update: bool) -> None:
                 await server.run(reader, writer, server.create_initialization_options())
 
 
-def serve(root_arg: str | None, *, allow_update: bool = False, catalog=None, names=None) -> int:
+def serve(root_arg: str | None, *, allow_update: bool = False, catalog=None, names=None, profile="full") -> int:
     os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
     try:
         if catalog is not None:
@@ -715,7 +745,7 @@ def serve(root_arg: str | None, *, allow_update: bool = False, catalog=None, nam
             core.load_config(root)
             with contextlib.closing(core.connect_db(root, read_only=True)):
                 pass
-        asyncio.run(run_server(root, allow_update))
+        asyncio.run(run_server(root, allow_update, profile))
     except ImportError as exc:
         print(f"DocIndex MCP needs the optional SDK ({exc.name}). Install with "
               'python -m pip install ".[mcp]" or -r doc-index/requirements-mcp.txt.', file=sys.stderr)
@@ -735,8 +765,10 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--catalog", type=Path, help="local registry of named archives")
     parser.add_argument("--collection", action="append", help="explicitly allowed archive (repeatable)")
     parser.add_argument("--allow-update", action="store_true", help="enable update and embedding operations")
+    parser.add_argument("--profile", choices=("full", "lite"), default="full")
     args = parser.parse_args(argv)
-    return serve(args.root, allow_update=args.allow_update, catalog=args.catalog, names=args.collection)
+    return serve(args.root, allow_update=args.allow_update, catalog=args.catalog, names=args.collection,
+                 profile=args.profile)
 
 
 if __name__ == "__main__":

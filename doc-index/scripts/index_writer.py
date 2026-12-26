@@ -395,6 +395,10 @@ def structured_api():
 
 def update_index(root: Path, *, verify: bool = False, progress: bool = False,
                  add_formats: Sequence[str] = (), extract: bool = False) -> dict[str, Any]:
+    if __package__:
+        from . import relation_index
+    else:
+        import relation_index
     state_dir = root / STATE_DIR_NAME
     with index_lock(state_dir), contextlib.closing(connect_db(root)) as connection:
         config = load_config(root)
@@ -433,6 +437,7 @@ def update_index(root: Path, *, verify: bool = False, progress: bool = False,
             counters["extracted"] = 0
             counters["extraction_failed"] = 0
         started = utc_now()
+        relation_index.install(connection)
         # Holding the writer lock proves that an older running scan lost its writer.
         connection.execute(
             """UPDATE scan_runs SET finished_at=?, status='interrupted', errors_json=?
@@ -578,6 +583,7 @@ def update_index(root: Path, *, verify: bool = False, progress: bool = False,
                     )
                 counters["deleted"] = len(deleted_rows)
                 folder_updates.flush(connection)
+                counters["relation_files_refreshed"] = relation_index.refresh(connection)
                 counters["unresolved_failed"] = int(
                     connection.execute(
                         """SELECT COUNT(*) FROM files

@@ -148,6 +148,13 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_parser = subparsers.add_parser("mcp", help="serve the specified index over MCP stdio (optional SDK)")
     mcp_parser.add_argument("--collection", action="append", help="allow this named collection (repeatable)")
     mcp_parser.add_argument("--allow-update", action="store_true", help="expose index update and embedding tools")
+    mcp_parser.add_argument("--profile", choices=("full", "lite"), default="full", help="select the exposed MCP tools")
+
+    overview = subparsers.add_parser("map", help="browse a compact archive map one folder at a time")
+    overview.add_argument("--folder", default=".", help="archive-relative folder")
+    overview.add_argument("--limit", type=int, default=10)
+    overview.add_argument("--offset", type=int, default=0)
+    add_json_flag(overview)
 
     doctor_parser = subparsers.add_parser("doctor", help="check the runtime, optional models and index")
     add_json_flag(doctor_parser)
@@ -181,8 +188,9 @@ def build_parser() -> argparse.ArgumentParser:
             if action in {"relations", "graph"}:
                 cmd.add_argument("--include-rejected", action="store_true")
             if action == "graph":
-                cmd.add_argument("--depth", type=int, choices=(1, 2), default=2)
+                cmd.add_argument("--depth", type=int, choices=range(1, 6), default=2)
             if action == "missing":
+                cmd.add_argument("--strict", action="store_true", help="exclude ambiguous or conflicting links and fail on gaps or incomplete coverage")
                 cmd.add_argument("--require", action="append", help="required KIND or KIND:COUNT (repeatable)")
         elif action in {"compare", "impact"}:
             cmd.add_argument("left_id", type=int)

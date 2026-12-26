@@ -13,6 +13,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import doc_index as index
+import index_embeddings
+import index_parsing
+import document_relations
+import document_collect
 
 
 def measure(name, count, operation):
@@ -49,8 +53,8 @@ def archive(size, repeats):
         config_file = root / ".doc-index/config.json"
         config = index.load_config(root)
         config_file.write_text(json.dumps({**config, "update_batch_size": size}), encoding="utf-8")
-        with patch.object(index, "parse_document", index.parse_document_in_process):
-            initial = index.update_index(root)
+        with patch.object(index_parsing, "parse_document", index.parse_document_in_process):
+            initial = measure("prepare_archive_in_process", 1, lambda _: index.update_index(root))
         config_file.write_text(json.dumps(config), encoding="utf-8")
         assert initial["parsed"] == size and initial["status"] == "success", initial
         print("archive ready", size, flush=True)
@@ -76,6 +80,71 @@ def archive(size, repeats):
         with contextlib.closing(index.connect_db(root)) as db:
             assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
             assert db.execute("SELECT COUNT(*) FROM chunks_fts").fetchone()[0] == size
+
+
+def links(size, repeats):
+    """Measure indexed links in both directions. Report misses on pre-index releases."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "contract.txt").write_text("Договор № 82351 от 01.02.2025", encoding="utf-8")
+        index.init_index(root)
+        for i in range(size - 2):
+            (root / f"note{i}.txt").write_text(
+                f"Внутренняя записка {i}. Обновление каталога и сверка остатков на складе.", encoding="utf-8")
+        with patch.object(index_parsing, "parse_document", index.parse_document_in_process):
+            initial = measure("prepare_notes_in_process", 1, lambda _: index.update_index(root))
+        assert initial["parsed"] == size - 2, initial
+        (root / "act.txt").write_text("Акт выполненных работ № 5 по договору № 82351.", encoding="utf-8")
+        change = measure("append_act", 1, lambda _: index.update_index(root))
+        assert change["parsed"] == 1, change
+        with contextlib.closing(index.connect_db(root, read_only=True)) as db:
+            ids = dict(db.execute("SELECT filename,id FROM files WHERE filename IN ('act.txt','contract.txt')"))
+            print(json.dumps({"files": size, "database_bytes": db.execute("PRAGMA page_size").fetchone()[0]
+                              * db.execute("PRAGMA page_count").fetchone()[0]}))
+        anchor, act = ids["contract.txt"], ids["act.txt"]
+        assert {anchor, act} == {x["file_id"] for x in index.search_index(root, "82351", 10)["results"]}
+        for mode, fid in (("relations", anchor), ("relations", act), ("graph", anchor), ("missing", anchor)):
+            def report(_):
+                return document_relations.report(root, mode, fid, require=["act"])
+            report(0)
+            result = measure(f"{mode}_{fid}", repeats, report)
+            if mode == "missing":
+                found = not result["results"]
+            elif mode == "graph":
+                found = any(e["source"] == f"doc:{act}" and e["target"] == f"doc:{anchor}"
+                            for e in result["edges"])
+            else:
+                found = {r["file_id"] for r in result["results"]} == {anchor, act} - {fid}
+            print(json.dumps({"found": found, "coverage": result["coverage"]}))
+            if result["coverage"].get("strategy") == "indexed":
+                assert not result["coverage"]["incomplete"], result
+            if not result["coverage"]["incomplete"]:
+                assert found, result
+
+
+def quotes(repeats):
+    """Measure exact-phrase retrieval and check whether each small quote actually contains the hit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        phrase = "срок оплаты"
+        for n in (40, 82, 125, 170):
+            body = "Срок гарантии на товар установлен производителем.\n" + "Другие условия договора.\n" * n
+            (root / f"{n:03}.txt").write_text(body + "Срок оплаты составляет 30 дней с даты приёмки.", encoding="utf-8")
+        index.init_index(root)
+
+        def retrieve(_):
+            result = index.search_index(root, phrase, 10, exact=True)
+            assert len(result["results"]) == 4, result
+            hits = 0
+            for hit in result["results"]:
+                packet = document_collect.collect(root, {**result, "results": [hit]}, max_tokens=512)
+                assert packet["estimated_tokens"] <= 512
+                hits += any(phrase in q["text"].casefold() for q in packet["quotes"])
+            return hits
+
+        retrieve(0)
+        hits = measure("four_exact_quotes", repeats, retrieve)
+        print(json.dumps({"quoted": hits, "expected": 4}))
 
 
 def vector_scan(size):
@@ -104,8 +173,8 @@ def vector_scan(size):
                 )
             db.commit()
             query = batch[-1].tolist()
-            with patch.object(index, "load_embedding_model", return_value=None), \
-                    patch.object(index, "encode_vectors", return_value=[query]):
+            with patch.object(index_embeddings, "load_embedding_model", return_value=None), \
+                    patch.object(index_embeddings, "encode_vectors", return_value=[query]):
                 def rank(_):
                     return [row["chunk_id"] for row in index.semantic_ranked_rows(db, "seed", config, 10)]
 
@@ -120,14 +189,20 @@ if __name__ == "__main__":
     parser.add_argument("--files", type=int, default=2000, help="archive size (0 skips the archive)")
     parser.add_argument("--cold", type=int, default=24)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--links", type=int, default=0, help="size of the linked-document scenario (at least 2)")
+    parser.add_argument("--quotes", action="store_true", help="check exact phrases in four short quotes")
     parser.add_argument("--vectors", type=int, default=0, help="optional synthetic vector count (requires NumPy)")
     args = parser.parse_args()
-    if args.files == 1 or args.repeats < 1 or min(args.files, args.cold, args.vectors) < 0:
+    if args.links == 1 or args.links < 0 or args.files == 1 or args.repeats < 1 or min(args.files, args.cold, args.vectors) < 0:
         parser.error("Use zero or at least two files, one or more repetitions and nonnegative optional sizes")
     if args.cold:
         cold(args.cold, False)
         cold(args.cold, True)
     if args.files:
         archive(args.files, args.repeats)
+    if args.links:
+        links(args.links, args.repeats)
+    if args.quotes:
+        quotes(args.repeats)
     if args.vectors:
         vector_scan(args.vectors)

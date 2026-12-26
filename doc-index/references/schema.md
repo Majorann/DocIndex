@@ -16,6 +16,17 @@ Paths are stored relative to the configured root. `relative_path_key` is normali
 
 Updates checkpoint complete batches using the existing schema. `scan_runs.status` is `running`, `success`, `partial`, `failed`, or `interrupted`. While running, counters describe the latest committed batch. After writer loss, the next update marks the abandoned run `interrupted` and starts a fresh scan; existing successful file artifacts provide resumability. File deletion and missing-folder deactivation are deferred to finalization. Readers may observe intermediate committed batches.
 
+## Derived relation index
+
+The first `init`, `update` or `verify` with 1.1 creates an additive cache in schema 2.
+`document_mentions` holds one compact projection per readable file, including reference evidence and coverage flags.
+`document_edges` links files to owned and referenced (kind, normalized number) keys.
+`document_entities` indexes normalized party identifiers and names.
+The reverse indexes resolve candidates at query time so a new target does not invalidate every incoming reference.
+
+Triggers remove invalid projections when chunks, file identity, parser status or metadata change.
+A scan backfills missing rows at finalization and reports `relation_files_refreshed`. Manual edits refresh one file in the same transaction. A read-only client falls back to the bounded scan if the cache is absent or still filling. A complete SQLite backup includes the projections. Manual review decisions remain pinned to the two hashes outside these tables.
+
 ## State dimensions
 
 `parse_status`: `pending | success | empty | failed | unsupported`

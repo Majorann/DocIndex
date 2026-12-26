@@ -9,7 +9,9 @@ import json
 import math
 import re
 import sqlite3
+import uuid
 from array import array
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 from typing import Any, Sequence
@@ -42,7 +44,13 @@ def fts_query(query: str) -> str:
     return " OR ".join(f'"{term}"' for term in query_terms(query))
 
 
-def snippet(text: str, query: str, limit: int = 500) -> str:
+def snippet(text: str, query: str, limit: int = 500, *, span=None) -> str:
+    if span:
+        # FTS offsets are in the original text, before whitespace normalization.
+        start = min(max(0, span[0] - limit // 3, min(span[0], span[1] - limit)), max(0, len(text) - limit))
+        end = start + limit
+        value = re.sub(r"\s+", " ", text[start:end]).strip()
+        return ("…" if start else "") + value + ("…" if end < len(text) else "")
     flat = re.sub(r"\s+", " ", text).strip()
     terms = re.findall(r"[^\W_]+", query, flags=re.UNICODE)
     position = min(
@@ -55,7 +63,7 @@ def snippet(text: str, query: str, limit: int = 500) -> str:
     return ("…" if start else "") + value + ("…" if end < len(flat) else "")
 
 
-def result_from_row(row: sqlite3.Row, query: str, score: float, channel: str) -> dict[str, Any]:
+def result_from_row(row: sqlite3.Row, query: str, score: float, channel: str, *, span=None) -> dict[str, Any]:
     return {
         "file_id": row["file_id"],
         "relative_path": row["relative_path"],
@@ -67,7 +75,8 @@ def result_from_row(row: sqlite3.Row, query: str, score: float, channel: str) ->
         "content_available": row["chunk_id"] is not None,
         "error_message": row["error_message"],
         "source_hash": row["source_hash"],
-        "snippet": snippet(row["text"] or row["summary"], query),
+        "snippet": snippet(row["text"] or row["summary"], query, span=span),
+        **({"match_span": span} if span else {}),
         "source_locator": json.loads(row["source_locator_json"])
         if row["source_locator_json"]
         else {"kind": "file"},
@@ -427,11 +436,13 @@ def search_index(
         if match and field:
             match = f"{field} : ({match})"
         if match:
+            # Use a fresh delimiter: brackets, punctuation and control characters can be source text.
+            marker = uuid.uuid4().hex
             rows = connection.execute(
                 f"""
                 SELECT c.id AS chunk_id, c.file_id, c.section_title, c.text, c.source_locator_json,
                        f.relative_path, f.document_type, f.summary, f.parse_status, f.error_message, f.source_hash,
-                       highlight(chunks_fts, 0, '[', ']') != chunks_fts.text AS matched_text,
+                       highlight(chunks_fts, 0, ?, ?) AS highlighted,
                        highlight(chunks_fts, 1, '[', ']') != chunks_fts.filename AS matched_filename,
                        highlight(chunks_fts, 2, '[', ']') != chunks_fts.section_title AS matched_section_title,
                        bm25(chunks_fts, 1.0, ?, ?) AS rank
@@ -442,16 +453,21 @@ def search_index(
                 ORDER BY rank, c.id
                 LIMIT ?
                 """,
-                (filename_weight, title_weight, match, *filter_params, pool or max(limit * 4, 20)),
+                (marker, marker, filename_weight, title_weight, match, *filter_params, pool or max(limit * 4, 20)),
             ).fetchall()
             for rank, row in enumerate(rows, start=1):
                 if explain:
                     ranks[int(row["chunk_id"])] = {"keyword": rank}
+                marked = row["highlighted"]
+                start = marked.find(marker)
+                end = marked.find(marker, start + len(marker)) - len(marker) if start >= 0 else -1
+                span = [start, end] if end > start else None
                 candidates[int(row["chunk_id"])] = result_from_row(
-                    row, query, keyword_weight / (rrf_k + rank), "keyword"
+                    row, query, keyword_weight / (rrf_k + rank), "keyword", span=span
                 )
                 candidates[int(row["chunk_id"])]["matched_fields"] = [
-                    name for name in ("text", "filename", "section_title") if row["matched_" + name]
+                    *(["text"] if span else []),
+                    *(name for name in ("filename", "section_title") if row["matched_" + name]),
                 ]
             if rows:
                 channels_used.add("keyword")
@@ -512,14 +528,23 @@ def search_index(
         counts: dict[int, int] = {}
         representatives: dict[str, int] = {}
         cap = 1 if group_by_file else max_per_file
+        # Reserve each file's quota for citable chunks, keeping metadata-only files discoverable.
+        content = {"text", "semantic"}
+        remaining = Counter(r["file_id"] for r in ordered if content.intersection(r["matched_fields"])) if cap else None
         selected = []
         for item in ordered:
             file_id = item["file_id"]
             digest = item["source_hash"]
             if hide_duplicates and digest and representatives.setdefault(digest, file_id) != file_id:
                 continue
-            if cap and counts.get(file_id, 0) >= cap:
-                continue
+            if cap:
+                reserve = 0
+                if content.intersection(item["matched_fields"]):
+                    remaining[file_id] -= 1
+                else:
+                    reserve = remaining[file_id]
+                if counts.get(file_id, 0) + reserve >= cap:
+                    continue
             counts[file_id] = counts.get(file_id, 0) + 1
             if explain:
                 item["channel_ranks"] = ranks[item["chunk_id"] or -file_id]

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased · 1.1.0.dev0
+
+- Run `update` once on a schema 2 archive. It builds a versioned relation index from existing chunks without invalidating the parser cache. Read-only clients can use an older index with bounded scans until then. Check `coverage.strategy`.
+- Added the archive map, optional lite MCP profile, Explore, typed graph traversal up to five hops and Impact. Date roles distinguish swapped deadlines. Strict completeness checks exclude unresolved ambiguities and conflicts.
+- Search reports the first text match span. Grouping prioritizes citable chunks. Excerpts follow exact phrases and expanded words even when earlier query words occur elsewhere.
+- Repaired the synthetic embedding and in-process preparation benchmarks after the module split. Added reproducible link and quote workloads.
+
 ## 1.0.1
 
 - Search and collect return `chunk_revision`. CLI section and MCP evidence, context and section reads can verify it alongside `source_hash`. Retired chunk IDs stay retired within an index.

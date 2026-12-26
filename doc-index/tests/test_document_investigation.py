@@ -121,6 +121,22 @@ class InvestigationTests(unittest.TestCase):
 
 
 class RevisionRoleTests(unittest.TestCase):
+    def test_deadlines_keep_roles_when_dates_swap(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, delivery, payment in (("a", "10", "20"), ("b", "20", "10")):
+            (root / f"{name}.txt").write_text(
+                f"Договор № 247\nСрок поставки: {delivery}.04.2025\nСрок оплаты: {payment}.04.2025",
+                encoding="utf-8")
+        (root / "c.txt").write_text("Спецификация № 3 к договору № 247.\nСрок поставки: 10.04.2025",
+                                    encoding="utf-8")
+        core.init_index(root)
+        report = mcp_server.execute(root, "document_impact", {"left_id": 1, "right_id": 2}, False)
+        self.assertEqual(report["change_total"], 4)
+        self.assertEqual({c["role"] for c in report["changes"]}, {"delivery", "payment"})
+        self.assertEqual(report["total"], 1)
+        self.assertEqual(report["results"][0]["match"], "removed")
+        self.assertEqual(report["results"][0]["evidence"]["role"], "delivery")
+
     def test_exact_copies_share_quote_without_losing_paths(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

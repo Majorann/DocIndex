@@ -27,9 +27,13 @@ The packet reports search `mode`, `warnings` and nonzero `skipped` counts.
 
 Packet-level `truncated` signals any skipped hit, shortened quote or omitted
 warning within this search page. A small budget can yield zero quotes.
-Only the first 32,000 characters of each chunk are considered. If the text needs
-shortening, the collector prefers a window around the first literal query term
-it finds. Expanded terms and semantic matches can fall outside this window.
+The collector reads up to 32,000 characters per chunk. For text matches it uses
+`match_span`, the first FTS5 match as a zero-based, half-open character range in the
+original indexed chunk. This includes exact phrases, synonyms and expanded terms.
+If that entire match cannot fit, the candidate counts as `budget`. A multi-term
+query can match in several places. Check the surrounding section for other terms.
+Semantic-only matches have no guaranteed literal span. Grouping and file quotas
+prefer text and semantic matches within each file.
 With explicit search paging, `next_offset` advances past the entire candidate
 page, including skipped hits. Increase the budget or narrow the query to retry.
 `estimated_tokens` rounds the compact UTF-8 JSON byte count up to groups of

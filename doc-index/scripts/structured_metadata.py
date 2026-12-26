@@ -91,9 +91,15 @@ def extract_indexed(db, row, prepared):
             "truncated": truncated, **category}
 
 
-def _write(db, file_id, metadata):
+def _write(db, file_id, metadata, *, during_scan=False):
     db.execute("UPDATE files SET metadata_json=?, updated_at=? WHERE id=?",
                (core.json_dump(metadata), core.utc_now(), file_id))
+    if not during_scan:
+        if __package__:
+            from . import relation_index
+        else:
+            import relation_index
+        relation_index.refresh(db, file_id)
 
 
 def refresh(db, file_id, prepared):
@@ -107,7 +113,7 @@ def refresh(db, file_id, prepared):
     if old.get("fingerprint") == prepared[2] and old.get("path") == row["relative_path"]:
         return False
     data["extracted"] = extract_indexed(db, row, prepared)
-    _write(db, file_id, data)
+    _write(db, file_id, data, during_scan=True)
     return True
 
 

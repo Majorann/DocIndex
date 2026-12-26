@@ -57,6 +57,50 @@ class CitationTests(unittest.TestCase):
         self.assertEqual(packet["quotes"], [])
         self.assertEqual(packet["skipped"]["unverified"], 1)
 
+    def test_excerpt_tracks_fts_phrase_and_expanded_word(self):
+        body = "[Срок] гарантии на товар установлен производителем.\n" + "Общие условия.\n" * 170
+        body += "Срок  оплаты составляет 30 дней."
+        (self.root / "terms.txt").write_text(body, encoding="utf-8")
+        core.update_index(self.root)
+        for args in (dict(query="срок оплаты", exact=True), dict(query="оплата", morphology=True),
+                     dict(query="опалты", fuzzy=True)):
+            with self.subTest(args=args):
+                hit = self.call("search", **args)["results"][0]
+                self.assertIn("оплаты", hit["snippet"])
+                start, end = hit["match_span"]
+                self.assertIn("оплаты", body[start:end])
+                packet = self.call("collect", **args, max_tokens=512)
+                excerpt = packet["quotes"][0]
+                self.assertIn("Срок  оплаты", excerpt["text"])
+                self.assertEqual(body[excerpt["offset"]:][:len(excerpt["text"])], excerpt["text"])
+                self.assertLessEqual(packet["estimated_tokens"], 512)
+
+    def test_grouped_search_keeps_late_evidence_over_filename(self):
+        body = "Договор № 123.\n" + "Общие положения договора.\n" * 235
+        body += "Неустойка составляет 0,1% за каждый день просрочки."
+        (self.root / "неустойка.txt").write_text(body, encoding="utf-8")
+        core.update_index(self.root)
+        for options in ({"group_by_file": True}, {"max_per_file": 1}):
+            result = self.call("collect", query="неустойка", **options)
+            self.assertIn("Неустойка", result["quotes"][0]["text"])
+        self.assertIn("Неустойка", self.call("explore", query="неустойка")["quotes"][0]["text"])
+
+    def test_long_chunk_retains_original_offset_and_skips_oversized_phrase(self):
+        body = "Ранее упомянут срок. " * 1800 + "Срок оплаты составляет 30 дней."
+        config = core.load_config(self.root)
+        config["chunk_tokens"] = 12000
+        (self.root / ".doc-index/config.json").write_text(json.dumps(config), encoding="utf-8")
+        (self.root / "large.txt").write_text(body, encoding="utf-8")
+        core.update_index(self.root)
+        packet = self.call("collect", query="срок оплаты", exact=True, max_tokens=512)
+        excerpt = packet["quotes"][0]
+        self.assertGreater(excerpt["offset"], 32000)
+        self.assertEqual(body[excerpt["offset"]:][:len(excerpt["text"])], excerpt["text"])
+        self.assertIn("Срок оплаты", excerpt["text"])
+        large = self.call("collect", query="Ранее упомянут срок. " * 42, exact=True, max_tokens=256)
+        self.assertEqual(large["quotes"], [])
+        self.assertEqual(large["skipped"]["budget"], 1)
+
     def test_load_entry_point_by_path_outside_checkout(self):
         code = """
 import importlib.util, sys

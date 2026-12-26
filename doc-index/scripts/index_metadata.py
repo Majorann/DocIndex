@@ -281,6 +281,11 @@ def apply_metadata(root: Path, file_id: int, input_path: str, fingerprint: str) 
                 ),
             )
             refresh_folder_branch(connection, int(file_row["folder_id"]))
+            if __package__:
+                from . import relation_index
+            else:
+                import relation_index
+            relation_index.refresh(connection, file_id)
     return {"file_id": file_id, "enrichment_status": "success", "fingerprint": fingerprint}
 
 

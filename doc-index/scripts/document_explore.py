@@ -11,12 +11,12 @@ else:
 
 def _summary(link):
     item = {key: link[key] for key in ("file_id", "relative_path", "source_hash", "kind", "date",
-                                        "status", "strength", "evidence_truncated")}
+                                        "status", "strength", "resolution", "evidence_truncated")}
     item["conflicts"] = [c["kind"] for c in link["conflicts"]]
     item["reasons"] = []
     for reason in link["reasons"][:3]:
         fields = ("kind", "number", "source_file_id", "target_file_id", "via_file_id", "chunk_id",
-                  "field", "suggested_type", "target_versions", "ambiguous")
+                  "field", "date", "suggested_type", "target_versions", "ambiguous")
         proof = {key: reason[key] for key in fields if key in reason}
         if "reference" in reason:
             proof.update({key: reason["reference"][key] for key in ("number", "chunk_id")})
@@ -42,7 +42,8 @@ def _candidate(doc, hits):
     return hit
 
 
-def explore(root, query, *, file_id=None, limit=6, depth=2, max_tokens=2000, require=None, mode="hybrid"):
+def explore(root, query, *, file_id=None, limit=6, depth=2, max_tokens=2000, require=None, mode="hybrid",
+            strict=False):
     if not 1 <= limit <= 20 or depth not in (1, 2) or not 768 <= max_tokens <= 8000:
         raise core.DocIndexError("Expected limit 1..20, depth 1..2 and max_tokens 768..8000", 2)
     search = core.search_index(root, query, 20, mode=mode, group_by_file=True, offset=0)
@@ -66,7 +67,7 @@ def explore(root, query, *, file_id=None, limit=6, depth=2, max_tokens=2000, req
                         status="incomplete" if partial or hits or search["warnings"] else "no_match")
         packet = evidence.collect(root, search, max_tokens=max_tokens - evidence._tokens(overview) - 32)
     else:
-        report = relations.report(root, "explore", file_id, require=require, depth=depth, limit=limit)
+        report = relations.report(root, "explore", file_id, require=require, depth=depth, limit=limit, strict=strict)
         anchor = report["anchor"]
         overview = dict(anchor=anchor, links=[], gaps=[], counts=report["counts"],
                         coverage=report["coverage"], link_count=report["total"],

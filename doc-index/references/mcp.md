@@ -54,6 +54,14 @@ tool_timeout_sec = 120
 }
 ```
 
+## Compact tool profile
+
+Pass `--profile lite` to either entry point to expose seven tools for a single archive.
+These are `document_status`, `document_map`, `document_search`, `document_collect`,
+`document_evidence`, `document_section` and `document_explore`. The server also rejects
+calls to hidden tools. Catalog mode adds `document_collections`. The default profile is
+`full`. An explicit `--allow-update` still adds update and embedding tools for a single archive.
+
 ## Multiple archives
 
 Register each archive in a [local collection catalog](collections.md) outside the indexed folders. Give the client an explicit list of permitted names.
@@ -90,7 +98,7 @@ Depth 1 follows direct confirmed or strongly suggested links. Depth 2 (default)
 adds one unambiguous reference hop. Confirmed links come first, then suggestions,
 each ordered by document date. The display limit includes the anchor (1–20,
 default 6). Counts and gaps use the whole scanned set at the requested depth,
-including suggestions. A shortfall applies only to this set.
+including suggestions. Pass `strict: true` to Explore or document_missing to exclude ambiguous and conflicting suggestions. A shortfall applies only to this set.
 
 Only `quotes` are checked against source files. Exact copies retain separate paths.
 The `duplicate_of` field identifies the representative used for excerpts by indexed hash.
@@ -114,6 +122,7 @@ After restarting the client, ask it to call `document_status`, search for a phra
 | Tool | Purpose |
 | --- | --- |
 | `document_status` | Check coverage, last scan and maintenance access. |
+| `document_map` | [Archive map](cli.md#archive-map). Accepts an optional relative folder, offset and limit. |
 | `document_extract` | Preview local rules for file_id, optionally pinned by source_hash. Pass field, offset and limit to read values and offsets. This call does not save results. |
 | `document_quality` | Check [indexed text quality](quality.md) with search filters. Use pages with file_id for PDF page checks. Issues_only filters after pagination. Follow next_offset even on an empty page. |
 | `document_pdf_review` | Pass file_id, one-based page and optional source_hash for [source review](pdf-review.md). Set ocr to true to compare recognition. Offset and limit apply to both texts. Repeated calls rerun the review. |
@@ -137,7 +146,7 @@ After restarting the client, ask it to call `document_status`, search for a phra
 | `document_errors` | Inspect failures by `kind` (parse, cache or scan). |
 | `document_duplicates` | List active files sharing an indexed SHA-256 hash and estimated redundant bytes. With `similar=true`, group by indexed text (default threshold 0.8). |
 | `document_related` | Rank indexed text matches for `file_id`, or supply `inn` and/or `organization` for counterparty lookup. Check `coverage`. |
-| `document_graph` | [Typed graph](relations.md#типизированный-граф) for one `file_id`. Depth 1 or 2 (default). Page through `edges` with `next_offset`. `status` applies to the file pair only. Check `basis.ambiguous` and verify indexed snippets with `document_evidence`. |
+| `document_graph` | [Typed graph](relations.md#типизированный-граф) for one `file_id`. Depth 1–5 (default 2). Page through `edges` with `next_offset`. `status` applies to the file pair only. Check `basis.ambiguous` and verify indexed snippets with `document_evidence`. |
 | `document_relations` | Find links for `file_id` with evidence, review status and conflicts. Set `include_rejected` to inspect rejected pairs. |
 | `document_timeline` | Order the document and its linked set by recognized date, undated files last. |
 | `document_missing` | Find unresolved references and gaps for `file_id`. Optional `require` accepts entries such as `["specification:2","act"]`. Check [scope and limits](relations.md). |

@@ -1,7 +1,6 @@
 """Read-only, paged projection of the linked set in one SQLite snapshot."""
 from __future__ import annotations
 
-from collections import defaultdict
 from contextlib import closing
 import json
 import re
@@ -31,19 +30,12 @@ def reference_type(source, target):
     return "relates_to_contract"
 
 
-def reference_targets(docs):
-    targets = defaultdict(set)
-    for doc in docs.values():
-        for number in doc["numbers"]:
-            targets[doc["kind"], match.number_key(number)].add(doc["source_hash"])
-    return targets
-
-
 def describe_reference(docs, targets, reason):
     source, target = docs[reason["source_file_id"]], docs[reason["target_file_id"]]
     ref = reason.get("reference", reason)
     count = len(targets[target["kind"], match.number_key(ref["number"])])
-    return {"suggested_type": reference_type(source, target), "target_versions": count, "ambiguous": count > 1}
+    return {"suggested_type": reference_type(source, target), "target_versions": count,
+            "ambiguous": len(match.compatible_targets(targets, ref)) > 1}
 
 
 def _revision(left, right):
@@ -66,7 +58,7 @@ def _revision(left, right):
 def _edges(docs, anchor, decisions, links, include_rejected):
     """Keep actual endpoints on the second hop, including their own review status."""
     aid = anchor["file_id"]
-    targets = reference_targets(docs)
+    targets = match.reference_targets(docs)
     for fid, other in docs.items():
         if fid == aid:
             continue
@@ -158,12 +150,13 @@ def _project(db, docs, record):
 
 
 def graph(root, file_id, decisions, include_rejected, depth, offset, limit):
-    if depth not in (1, 2):
-        raise core.DocIndexError("Expected graph depth 1 or 2", 2)
+    if not 1 <= depth <= 5:
+        raise core.DocIndexError("Expected graph depth 1..5", 2)
     with closing(core.connect_db(root, read_only=True)) as db:
         db.execute("BEGIN")
         docs, coverage = relations._scan(root, offset, limit, file_id,
-                                         relations.reviews.peers(decisions, file_id), snapshot=db, capture_mentions=True)
+                                         relations.reviews.peers(decisions, file_id, include_rejected),
+                                         snapshot=db, capture_mentions=True, depth=depth)
         anchor = docs[file_id]
         links, _ = relations._linked_set(docs, decisions, file_id, include_rejected, depth)
         coverage["truncated_links"] = sum(bool(link["evidence_truncated"]) for link in links.values())

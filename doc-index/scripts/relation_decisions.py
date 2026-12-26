@@ -68,10 +68,10 @@ def lookup(
             "review_evidence_truncated", "review_left_id") if key in record}
 
 
-def peers(decisions: dict, file_id: int) -> set[int]:
+def peers(decisions: dict, file_id: int, include_rejected=False) -> set[int]:
     result = set()
     for key, record in decisions.items():
-        if record["status"] != "confirmed":
+        if record["status"] != "confirmed" and not include_rejected:
             continue
         try:
             (left_id, _), (right_id, _) = json.loads(key)

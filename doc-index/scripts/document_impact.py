@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import closing
 from collections import defaultdict
 import json
+import re
 
 if __package__:
     from . import doc_index as core, document_compare as compare, document_graph as graph
@@ -20,6 +21,11 @@ else:
 
 FIELDS = {"amounts", "dates", "payment_term", "contract_term", "contract_subject", "vat_rate"}
 CHANGE_PAGE = 10
+_DATE_LABEL = re.compile(
+    r"\bсрок[ \t]+(?:(?P<payment>оплаты)|(?P<delivery>поставки)|(?P<performance>исполнения)|"
+    r"(?P<work>выполнения работ)|(?P<validity>действия (?:договора|контракта)))"
+    r"[ \t]*[:=][ \t]*(?:до[ \t]+)?$", re.I,
+)
 
 
 def _fields(body):
@@ -28,6 +34,10 @@ def _fields(body):
     for item in items:
         if item["field"] not in FIELDS:
             continue
+        if item["field"] == "dates":
+            label = _DATE_LABEL.search(body[max(0, item["start"] - 100):item["start"]])
+            if label:
+                item["role"] = label.lastgroup
         if item["field"] in {"contract_term", "payment_term", "contract_subject"}:
             end = dates.get(item["start"])
             if end and not body[end:item["end"]].strip(" .;,"):
@@ -70,9 +80,9 @@ def _values(db, fid, literals, coverage, wanted=None):
             key = field, normalized, item.get("currency")
             # Compare roles within revisions, but accept a different role on
             # dependent invoices (contract total versus amount due).
-            if field == "amounts" and wanted is None:
+            if field == "dates" or (field == "amounts" and wanted is None):
                 key += (item.get("role"),)
-            if key in values or (wanted is not None and key not in wanted):
+            if key in values or (wanted is not None and key[:3] not in wanted):
                 continue
             if len(values) >= 500:
                 coverage["partial_values"] += 1
@@ -147,7 +157,7 @@ def impact(root, left_id, right_id, *, left_hash=None, right_hash=None, before=N
             wanted[entry[0][:3]].append(change)
         priority = relations.reviews.peers(decisions, left_id) | {right_id}
         docs, scan = relations._scan(root, offset, limit, left_id, priority, snapshot=db, capture_mentions=False)
-        targets = graph.reference_targets(docs)
+        targets = relations.match.reference_targets(docs)
         # Never route a dependency through the replacement itself.
         replacement = docs.pop(right_id, None)
         anchor = docs[left_id]
@@ -167,7 +177,13 @@ def impact(root, left_id, right_id, *, left_hash=None, right_hash=None, before=N
                 facts = _values(db, fid, literals, coverage, wanted)
                 checked += 1
                 for key, fact in facts.items():
-                    matches.extend((change, fact) for change in wanted[key])
+                    for change in wanted[key[:3]]:
+                        # A plain date is still useful evidence, but an explicitly different
+                        # deadline must not be presented as the same obligation.
+                        if (fact["field"] == "dates" and fact.get("role") and change.get("role")
+                                and fact["role"] != change["role"]):
+                            continue
+                        matches.append((change, fact))
         matches.sort(key=lambda pair: pair[0]["kind"] != "removed")
         results, verified = [], {}
         remaining = 54000 - len(core.json_dump(changes))

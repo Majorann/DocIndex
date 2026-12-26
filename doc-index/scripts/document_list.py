@@ -208,3 +208,60 @@ def list_documents(root: Path, filters: core.SearchFilters, *, limit: int = 50, 
         results = [dict(row) for row in rows]
     end = offset + len(results)
     return {"results": results, "total": total, "offset": offset, "next_offset": end if end < total else None}
+
+
+def document_map(root: Path, *, folder=".", offset=0, limit=10):
+    """Summarize direct files and immediate subtrees without reading document bodies."""
+    if __package__:
+        from . import relation_index
+    else:
+        import relation_index
+    if not 0 <= offset < 2**31 or not 1 <= limit <= 50:
+        raise core.DocIndexError("Expected map offset >= 0 and limit 1..50", 2)
+    folder = folder.replace("\\", "/").rstrip("/")
+    if not folder or (folder != "." and any(p in {"", ".", ".."} for p in folder.split("/"))):
+        raise core.DocIndexError("Use a relative folder from the archive map", 2)
+    prefix = "" if folder == "." else folder + "/"
+    groups = {}
+    files = unreadable = classified = 0
+    with contextlib.closing(core.connect_db(root, read_only=True)) as db:
+        db.execute("BEGIN")
+        indexed = relation_index.available(db)
+        join = "LEFT JOIN document_mentions m ON m.file_id=f.id" if indexed else ""
+        kind = "m.kind" if indexed else "NULL"
+        rows = db.execute(f"""
+            WITH entries AS (
+                SELECT substr(f.relative_path,?) AS path, f.id, f.extension, {kind} AS kind,
+                       f.parse_status IN ('success','empty') AS readable
+                FROM files f {join}
+                WHERE f.lifecycle_status='active' AND substr(f.relative_path,1,?)=?
+            )
+            SELECT CASE WHEN instr(path,'/') THEN substr(path,1,instr(path,'/')-1) ELSE '' END AS branch,
+                   extension, kind, readable, COUNT(*) AS n, MIN(id) AS sample
+            FROM entries GROUP BY 1,2,3,4 ORDER BY branch, extension, kind
+            """, (len(prefix) + 1, len(prefix), prefix))
+        for row in rows:
+            name = prefix + row["branch"] if row["branch"] else folder
+            item = groups.setdefault(name, dict(folder=name, direct=not row["branch"], files=0,
+                                                unreadable=0, kinds={}, extensions={}, sample_file_id=None))
+            n = row["n"]
+            files += n
+            item["files"] += n
+            ext = row["extension"]
+            item["extensions"][ext] = item["extensions"].get(ext, 0) + n
+            if row["readable"]:
+                if item["sample_file_id"] is None:
+                    item["sample_file_id"] = row["sample"]
+                if row["kind"]:
+                    classified += n
+                    key = row["kind"]
+                    item["kinds"][key] = item["kinds"].get(key, 0) + n
+            else:
+                unreadable += n
+                item["unreadable"] += n
+    ordered = sorted(groups.values(), key=lambda item: (-item["files"], item["folder"]))
+    end = offset + limit
+    return dict(folder=folder, files=files, unreadable=unreadable, indexed_kinds=classified,
+                kinds_available=indexed and classified == files - unreadable,
+                results=ordered[offset:end], total=len(groups), offset=offset,
+                next_offset=end if end < len(groups) else None)

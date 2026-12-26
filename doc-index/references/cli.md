@@ -25,9 +25,11 @@ doc_index.py [--root <root>] doctor [--json]
 doc_index.py --root <root> duplicates [--similar [--threshold N]] [--offset N] [--limit N] [--json]
 doc_index.py --root <root> related <file_id> [--threshold N] [--offset N] [--limit N] [--json]
 doc_index.py --root <root> related [--inn INN] [--organization NAME] [--offset N] [--limit N] [--json]
+doc_index.py --root <root> map [--folder PATH] [--offset N] [--limit N] [--json]
+doc_index.py --root <root> graph <file_id> [--depth 1..5] [--include-rejected] [--offset N] [--limit N] [--json]
 doc_index.py --root <root> relations <file_id> [--include-rejected] [--offset N] [--limit N] [--json]
 doc_index.py --root <root> timeline <file_id> [--offset N] [--limit N] [--json]
-doc_index.py --root <root> missing <file_id> [--require KIND[:COUNT]]... [--offset N] [--limit N] [--json]
+doc_index.py --root <root> missing <file_id> [--strict] [--require KIND[:COUNT]]... [--offset N] [--limit N] [--json]
 doc_index.py --root <root> relation LEFT_ID RIGHT_ID confirmed|rejected|reset --left-hash HASH --right-hash HASH [--note TEXT] [--json]
 doc_index.py --root <root> versions <file_id> [--threshold N] [--offset N] [--limit N] [--json]
 doc_index.py --root <root> compare <left_id> <right_id> [--mode lines|sections|fields] [--left-hash HASH] [--right-hash HASH] [--offset N] [--limit N] [--json]
@@ -70,7 +72,7 @@ doc_index.py --root <root> apply-folder-summary <folder_id> --input <json|-> --f
 
 Use [structured chunking](chunking.md) for heading-aware Markdown sections. The default classic strategy keeps existing fingerprints. [Watch](watch.md) polls a folder in the foreground. The `scans` command returns scan IDs, status, timestamps and aggregate counters, newest first. It includes running and interrupted scans, whose counters may be incomplete. Use `--since` for the first UTC start day and `--before` with `next_before` for older pages (default limit 20, maximum 50). Historical file names are not recorded by this log.
 
-Use `doc-index --root <folder> mcp [--allow-update]` or `doc-index-mcp --root <folder> [--allow-update]` to start the [MCP server](mcp.md). It requires the optional SDK and an initialized folder. Standard output carries protocol messages only.
+Use `doc-index --root <folder> mcp [--profile lite] [--allow-update]` or `doc-index-mcp --root <folder> [--profile lite] [--allow-update]` to start the [MCP server](mcp.md). It requires the optional SDK and an initialized folder. Standard output carries protocol messages only.
 
 ## Registries and exports
 
@@ -80,6 +82,10 @@ Add `--save-query NAME` to registry, search, list, quality or stats. Each new na
 
 Use `--export json|jsonl|csv|markdown|xlsx` and optionally `--output PATH` on those commands, query, extract, compare, relations, timeline, missing, related, duplicates and versions. Use a new destination outside the indexed folder to avoid indexing the report. Export applies to the returned page. Use JSON for the complete response, including overview, totals and pagination. See [format details](export.md).
 
+## Archive map
+
+`map` groups direct files in the requested folder into a single row (`direct=true`). Other rows summarize immediate subtrees. Pass a returned relative folder to `--folder` to drill down. Counts include active files with read errors, shown under `unreadable`. The sampled file ID is a starting point for reading. When `kinds_available=false`, run `update` for a complete breakdown by inferred kind. Pages have 1–50 groups and default to 10.
+
 ## Linked documents
 
 Use [impact](impact.md) to review changed values in files linked to the earlier revision.
@@ -88,7 +94,9 @@ Review `relations` evidence and conflicts before using `relation` to save a deci
 
 `timeline` and `missing` include confirmed and strongly suggested links, including one extra unambiguous reference hop. Undated files sort last. Repeat `--require` for different kinds (contract, addendum, specification, appendix, invoice, act, payment, other). Counts default to one per required kind. Matching kind and number count once, with hash fallback for unnumbered files.
 
-Reports examine up to 2,000 files, 100,000 characters per file and 8 million characters overall. Inspect `coverage` before interpreting gaps. Pages contain up to 50 results. See [examples and limitations](relations.md).
+Use `missing --strict` to exclude ambiguous or conflicting suggestions. A human confirmation still takes precedence. The exit code is 1 on a shortfall, an unresolved reference or incomplete coverage. The usual exit code for a successful non-strict report stays 0. Graph accepts depths 1–5, default 2. Explore and Impact accept 1 or 2.
+
+Run `update` to index references for all readable files. Indexed reports load up to 10,000 candidates and 32 million characters of evidence. A legacy or unfinished index falls back to scanning up to 2,000 files and 8 million characters. Both paths inspect up to 100,000 characters per document. Inspect `coverage` before interpreting gaps. Pages contain up to 50 results. See [examples and limitations](relations.md).
 
 ## Duplicates and revisions
 
